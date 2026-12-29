@@ -1980,7 +1980,7 @@ for rel in ('Cargo.toml', 'include/clover_filters.h', 'src/lib.rs', 'src/order.r
         with open(p, 'rb') as cf:
             cloverFiltersHash.update(cf.read())
 stage('tdesktop_rust', """
-version: 4.""" + tlottieRevision + '.' + walletEngineRevision + '.' + cloverFiltersHash.hexdigest()[:12] + """
+version: 5.""" + tlottieRevision + '.' + walletEngineRevision + '.' + cloverFiltersHash.hexdigest()[:12] + """
 depends:patches/wallet-engine.patch
 win:
     SET "RUSTUP_HOME=%THIRDPARTY_DIR%\\rust\\rustup"
@@ -2004,6 +2004,7 @@ win:
     echo pub use ::tlottie;> src\\lib.rs
     echo pub use ::wallet_engine;>> src\\lib.rs
     echo pub use ::clover_filters;>> src\\lib.rs
+    python -c "import pathlib; [p.write_text(p.read_text(encoding='utf-8').replace('=1.0.229', '=1.0.230'), encoding='utf-8') for p in pathlib.Path('..\\\\wallet-engine').rglob('Cargo.toml') if '=1.0.229' in p.read_text(encoding='utf-8', errors='ignore')]"
     cargo add --path ..\\tlottie --features c-api
     cargo add --path ..\\wallet-engine
     cargo add --path \"""" + cloverFiltersDir + """\"
