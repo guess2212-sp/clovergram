@@ -1,0 +1,15 @@
+[package]
+name = "clover_filters"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Persistent chat folder ordering engine for CloverGram/HorusGram Desktop"
+
+[lib]
+name = "clover_filters"
+crate-type = ["staticlib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = false
+panic = "unwind"
