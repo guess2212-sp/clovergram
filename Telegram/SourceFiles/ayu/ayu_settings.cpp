@@ -1529,6 +1529,10 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._introColor1 = j.value("introColor1", defaults._introColor1.current());
 	s._introColor2 = j.value("introColor2", defaults._introColor2.current());
 	s._introTitle = j.value("introTitle", defaults._introTitle.current());
+	if (s._introTitle.current() == QStringLiteral("HorusGram")
+		|| s._introTitle.current() == QStringLiteral("HoursGram")) {
+		s._introTitle = QStringLiteral("CloverGram");
+	}
 	s._lyricsFolder = j.value("lyricsFolder", defaults._lyricsFolder.current());
 	s._wsProxyAutostart = j.value("wsProxyAutostart", defaults._wsProxyAutostart.current());
 	s._paletteOverrides.clear();
