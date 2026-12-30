@@ -54,6 +54,7 @@ public:
 	struct Content {
 		BadgeType badge = BadgeType::None;
 		EmojiStatusId emojiStatusId;
+		bool cloverOwner = false;
 
 		friend inline bool operator==(Content, Content) = default;
 	};
@@ -106,5 +107,8 @@ private:
 	not_null<PeerData*> peer);
 [[nodiscard]] rpl::producer<Badge::Content> BotVerifyBadgeForPeer(
 	not_null<PeerData*> peer);
+
+[[nodiscard]] QSize CloverOwnerBadgeSize(bool compact);
+void DrawCloverOwnerBadge(QPainter &p, QRect rect, bool compact, bool darkBg);
 
 } // namespace Info::Profile

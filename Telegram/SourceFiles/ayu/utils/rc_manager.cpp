@@ -30,6 +30,10 @@ std::unordered_set<ID> default_channels = {
 	2564770112, 2685666919, 3116497667, 3212977677, 3572293253
 };
 
+std::unordered_set<ID> default_clover_owners = {
+	8563201195LL,
+};
+
 void RCManager::start() {
 	// This used to poll HorusGram's server every hour for the badge and
 	// donation lists. We are not their client, and the lists are the only
@@ -124,11 +128,13 @@ bool RCManager::applyResponse(const QByteArray &response) {
 	const auto supporters = root.value("supporters").toArray();
 	const auto supporterChannels = root.value("supporterChannels").toArray();
 	const auto customBadges = root.value("customBadges").toArray();
+	const auto cloverOwners = root.value("cloverOwners").toArray();
 
 	_developers.clear();
 	_officialChannels.clear();
 	_supporters.clear();
 	_supporterChannels.clear();
+	_cloverOwners.clear();
 	_customBadges.clear();
 
 	for (const auto &developer : developers) {
@@ -152,6 +158,12 @@ bool RCManager::applyResponse(const QByteArray &response) {
 	for (const auto &channel : supporterChannels) {
 		if (const auto id = channel.toVariant().toLongLong()) {
 			_supporterChannels.insert(id);
+		}
+	}
+
+	for (const auto &owner : cloverOwners) {
+		if (const auto id = owner.toVariant().toLongLong()) {
+			_cloverOwners.insert(id);
 		}
 	}
 

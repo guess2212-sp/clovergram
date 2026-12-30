@@ -12,6 +12,7 @@
 
 extern std::unordered_set<ID> default_developers;
 extern std::unordered_set<ID> default_channels;
+extern std::unordered_set<ID> default_clover_owners;
 
 struct CustomBadge
 {
@@ -57,6 +58,11 @@ public:
 		return _supporterChannels;
 	}
 
+	[[nodiscard]] bool isCloverOwner(ID peerId) const {
+		return default_clover_owners.contains(peerId)
+			|| _cloverOwners.contains(peerId);
+	}
+
 	[[nodiscard]] const std::unordered_map<ID, CustomBadge> &supporterCustomBadges() const {
 		return _customBadges;
 	}
@@ -97,6 +103,7 @@ private:
 	std::unordered_set<ID> _officialChannels = {};
 	std::unordered_set<ID> _supporters = {};
 	std::unordered_set<ID> _supporterChannels = {};
+	std::unordered_set<ID> _cloverOwners = {};
 	std::unordered_map<ID, CustomBadge> _customBadges = {};
 
 	QString _donateUsername = QString();

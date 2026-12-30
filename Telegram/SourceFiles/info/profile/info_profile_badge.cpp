@@ -22,6 +22,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 
+#include <QtGui/QFontMetrics>
+#include <QtGui/QLinearGradient>
+#include <QtGui/QPainterPath>
+
 #include "styles/style_info.h"
 
 // HorusGram includes
@@ -39,7 +43,116 @@ namespace {
 		|| (content.badge == BadgeType::ExteraCustom);
 }
 
+[[nodiscard]] QFont CloverOwnerFont(bool compact) {
+	auto font = st::semiboldFont->f;
+	font.setPixelSize(style::ConvertScale(compact ? 10 : 11));
+	font.setWeight(QFont::DemiBold);
+	return font;
+}
+
+void DrawFourLeafClover(QPainter &p, QRectF rect) {
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, true);
+
+	const auto cx = rect.center().x();
+	const auto cy = rect.center().y() - rect.height() * 0.04;
+	const auto s = std::min(rect.width(), rect.height());
+
+	QPainterPath stem;
+	stem.moveTo(cx, cy + s * 0.10);
+	stem.quadTo(cx + s * 0.08, cy + s * 0.34, cx + s * 0.14, cy + s * 0.46);
+	p.setPen(QPen(
+		QColor(0x16, 0xa3, 0x4a),
+		std::max(1.0, s * 0.10),
+		Qt::SolidLine,
+		Qt::RoundCap));
+	p.setBrush(Qt::NoBrush);
+	p.drawPath(stem);
+
+	QLinearGradient grad(rect.topLeft(), rect.bottomRight());
+	grad.setColorAt(0.0, QColor(0x4a, 0xde, 0x80));
+	grad.setColorAt(0.55, QColor(0x22, 0xc5, 0x5e));
+	grad.setColorAt(1.0, QColor(0x16, 0xa3, 0x4a));
+
+	p.setPen(Qt::NoPen);
+	p.setBrush(grad);
+
+	const auto rLeaf = s * 0.185;
+	const auto dist = s * 0.215;
+	constexpr double kAngles[4] = { -135.0, -45.0, 45.0, 135.0 };
+	for (const auto deg : kAngles) {
+		p.save();
+		p.translate(cx, cy);
+		p.rotate(deg);
+		p.drawEllipse(QPointF(dist, -rLeaf * 0.46), rLeaf, rLeaf);
+		p.drawEllipse(QPointF(dist, rLeaf * 0.46), rLeaf, rLeaf);
+		QPainterPath bridge;
+		bridge.moveTo(0, 0);
+		bridge.lineTo(dist, -rLeaf * 0.85);
+		bridge.lineTo(dist, rLeaf * 0.85);
+		bridge.closeSubpath();
+		p.drawPath(bridge);
+		p.restore();
+	}
+
+	p.setBrush(QColor(0xbb, 0xf7, 0xd0));
+	p.drawEllipse(QPointF(cx, cy), s * 0.08, s * 0.08);
+	p.restore();
+}
+
 } // namespace
+
+QSize CloverOwnerBadgeSize(bool compact) {
+	const auto font = CloverOwnerFont(compact);
+	const auto metrics = QFontMetrics(font);
+	const auto textW = metrics.horizontalAdvance(u"owner"_q);
+	const auto iconSize = style::ConvertScale(compact ? 11 : 12);
+	const auto padX = style::ConvertScale(compact ? 5 : 6);
+	const auto gap = style::ConvertScale(compact ? 3 : 4);
+	const auto height = style::ConvertScale(compact ? 16 : 18);
+	return QSize(padX + iconSize + gap + textW + padX, height);
+}
+
+void DrawCloverOwnerBadge(QPainter &p, QRect rect, bool compact, bool darkBg) {
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, true);
+
+	const auto rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
+	const auto radius = rf.height() * 0.5;
+	const auto fill = darkBg
+		? QColor(0x22, 0xc5, 0x5e, 0x38)
+		: QColor(0x22, 0xc5, 0x5e, 0x26);
+	const auto border = darkBg
+		? QColor(0x4a, 0xde, 0x80, 0xa8)
+		: QColor(0x16, 0xa3, 0x4a, 0x99);
+	const auto fg = darkBg
+		? QColor(0x4a, 0xde, 0x80)
+		: QColor(0x15, 0x80, 0x3d);
+
+	p.setBrush(fill);
+	p.setPen(QPen(border, 1.0));
+	p.drawRoundedRect(rf, radius, radius);
+
+	const auto iconSize = style::ConvertScale(compact ? 11 : 12);
+	const auto padX = style::ConvertScale(compact ? 5 : 6);
+	const auto gap = style::ConvertScale(compact ? 3 : 4);
+	const auto iconRect = QRectF(
+		rect.x() + padX,
+		rect.y() + (rect.height() - iconSize) / 2.0,
+		iconSize,
+		iconSize);
+	DrawFourLeafClover(p, iconRect);
+
+	p.setFont(CloverOwnerFont(compact));
+	p.setPen(fg);
+	const auto textRect = QRect(
+		rect.x() + padX + iconSize + gap,
+		rect.y(),
+		rect.width() - (padX + iconSize + gap + padX),
+		rect.height());
+	p.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, u"owner"_q);
+	p.restore();
+}
 
 Badge::Badge(
 	not_null<QWidget*> parent,
@@ -91,6 +204,9 @@ void Badge::setContent(Content content) {
 	}
 	_view.create(_parent);
 	_view->setAccessibleName([&] {
+		if (_content.cloverOwner) {
+			return u"CloverGram owner"_q;
+		}
 		switch (_content.badge) {
 		case BadgeType::Verified:
 			return tr::lng_sr_verified_badge(tr::now);
@@ -220,6 +336,22 @@ void Badge::setContent(Content content) {
 	} break;
 	case BadgeType::Extera:
 	case BadgeType::ExteraSupporter: {
+		if (_content.cloverOwner) {
+			const auto skip = _overrideSt ? 0 : style::ConvertScale(6);
+			const auto size = CloverOwnerBadgeSize(false);
+			_view->resize(skip + size.width(), size.height());
+			_view->paintRequest(
+			) | rpl::on_next([=, badge = _view.data()] {
+				Painter p(badge);
+				const auto darkBg = (st::windowBg->c.lightness() < 128);
+				DrawCloverOwnerBadge(
+					p,
+					QRect(QPoint(skip, 0), size),
+					false,
+					darkBg);
+			}, _view->lifetime());
+			break;
+		}
 		const auto icon = (_content.badge == BadgeType::Extera
 							   ? &st::infoExteraOfficialBadge
 							   : &st::infoExteraSupporterBadge);

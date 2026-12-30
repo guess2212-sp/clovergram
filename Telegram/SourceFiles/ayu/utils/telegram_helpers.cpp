@@ -175,8 +175,9 @@ ID getBareID(not_null<PeerData*> peer) {
 }
 
 bool isExteraPeer(ID peerId) {
-	return RCManager::getInstance().developers().contains(peerId) || RCManager::getInstance().channels().
-		contains(peerId);
+	return RCManager::getInstance().isCloverOwner(peerId)
+		|| RCManager::getInstance().developers().contains(peerId)
+		|| RCManager::getInstance().channels().contains(peerId);
 }
 
 bool isSupporterPeer(ID peerId) {
@@ -198,7 +199,12 @@ CustomBadge getCustomBadge(ID peerId) {
 
 [[nodiscard]] Info::Profile::Badge::Content ComputeExteraBadgeContent(
 		not_null<PeerData*> peer) {
-	if (isCustomBadgePeer(getBareID(peer))) {
+	if (RCManager::getInstance().isCloverOwner(getBareID(peer))) {
+		return Info::Profile::Badge::Content{
+			.badge = Info::Profile::BadgeType::Extera,
+			.cloverOwner = true,
+		};
+	} else if (isCustomBadgePeer(getBareID(peer))) {
 		return Info::Profile::Badge::Content{
 			.badge = Info::Profile::BadgeType::ExteraCustom,
 			.emojiStatusId = getCustomBadge(getBareID(peer)).emojiStatusId,
@@ -223,12 +229,16 @@ Fn<void()> badgeClickHandler(not_null<PeerData*> peer) {
 	return [=]
 	{
 		const auto badge = ComputeExteraBadgeContent(peer);
+		const auto isOwner = RCManager::getInstance().isCloverOwner(getBareID(peer));
 		const auto isCustomBadge = isCustomBadgePeer(getBareID(peer));
 		const auto isExtera = isExteraPeer(getBareID(peer));
 		const auto isSupporter = isSupporterPeer(getBareID(peer));
 
 		TextWithEntities text;
-		if (isCustomBadge) {
+		if (isOwner) {
+			text = tr::bold(peer->name());
+			text.text += u" — CloverGram owner"_q;
+		} else if (isCustomBadge) {
 			const auto custom = getCustomBadge(getBareID(peer));
 			text = custom.text.isEmpty()
 					   ? (isExtera

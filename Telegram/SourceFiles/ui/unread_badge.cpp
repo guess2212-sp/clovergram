@@ -24,7 +24,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // HorusGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/utils/rc_manager.h"
 #include "ayu/utils/telegram_helpers.h"
+#include "info/profile/info_profile_badge.h"
 #include "styles/style_info.h"
 
 
@@ -289,18 +291,25 @@ int PeerBadge::drawGetWidth(Painter &p, Descriptor &&descriptor) {
 	const auto paintStar = premiumStar && !paintVerify
 		&& !hidePremiumStatuses;
 
-	const auto paintExteraCustom =
-		isCustomBadgePeer(getBareID(peer)) && !hidePremiumStatuses;
-	const auto paintExteraDev = isExteraPeer(getBareID(peer))
-		&& !paintExteraCustom
+	const auto paintCloverOwner = RCManager::getInstance().isCloverOwner(
+		getBareID(peer));
+	const auto paintExteraCustom = !paintCloverOwner
+		&& isCustomBadgePeer(getBareID(peer))
 		&& !hidePremiumStatuses;
+	const auto paintExteraDev = paintCloverOwner
+		|| (isExteraPeer(getBareID(peer))
+			&& !paintExteraCustom
+			&& !hidePremiumStatuses);
 	const auto paintExteraSupporter = !paintExteraDev
 		&& isSupporterPeer(getBareID(peer))
 		&& !paintExteraCustom
 		&& !hidePremiumStatuses;
 	const auto paintExtera = paintExteraDev || paintExteraSupporter;
 	auto exteraWidth = 0;
-	if (paintExteraDev) {
+	if (paintCloverOwner) {
+		exteraWidth = style::ConvertScale(4)
+			+ Info::Profile::CloverOwnerBadgeSize(true).width();
+	} else if (paintExteraDev) {
 		exteraWidth = descriptor.exteraOfficial->width();
 	} else if (paintExteraSupporter) {
 		exteraWidth = descriptor.exteraSupporter->width();
@@ -527,6 +536,24 @@ int PeerBadge::drawPremiumStar(Painter &p, const Descriptor &descriptor) {
 }
 
 int PeerBadge::drawExteraOfficial(Painter &p, const Descriptor &descriptor) {
+	if (RCManager::getInstance().isCloverOwner(getBareID(descriptor.peer))) {
+		const auto gap = style::ConvertScale(4);
+		const auto size = Info::Profile::CloverOwnerBadgeSize(true);
+		const auto totalW = gap + size.width();
+		const auto rectForName = descriptor.rectForName;
+		const auto x = rectForName.x()
+			+ qMin(descriptor.nameWidth, rectForName.width() - totalW)
+			+ gap;
+		const auto y = rectForName.y()
+			+ (rectForName.height() - size.height()) / 2;
+		const auto darkBg = (st::windowBg->c.lightness() < 128);
+		Info::Profile::DrawCloverOwnerBadge(
+			p,
+			QRect(QPoint(x, y), size),
+			true,
+			darkBg);
+		return totalW;
+	}
 	const auto iconw = descriptor.exteraOfficial->width();
 	const auto rectForName = descriptor.rectForName;
 	const auto nameWidth = descriptor.nameWidth;
