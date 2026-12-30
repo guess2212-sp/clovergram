@@ -33,6 +33,7 @@ License: GPL-3.0-or-later
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QVBoxLayout>
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -696,6 +697,39 @@ void ShowErrorLabel(not_null<Ui::FlatLabel*> label, const QString &text) {
 	label->show();
 }
 
+[[nodiscard]] not_null<Ui::PasswordInput*> AddPasswordRow(
+		not_null<Ui::VerticalLayout*> content,
+		rpl::producer<QString> placeholder,
+		const QString &value = QString()) {
+	const auto wrap = content->add(
+		object_ptr<Ui::RpWidget>(content),
+		st::boxRowPadding);
+	auto *field = new Ui::PasswordInput(
+		wrap,
+		st::defaultInputField,
+		std::move(placeholder),
+		value);
+	const auto initialWidth = std::max(
+		120,
+		st::boxWidth - st::boxRowPadding.left() - st::boxRowPadding.right());
+	field->resizeToWidth(initialWidth);
+	wrap->resize(initialWidth, field->height());
+	wrap->widthValue(
+	) | rpl::on_next([=](int width) {
+		if (width > 0) {
+			field->resizeToWidth(width);
+			field->moveToLeft(0, 0);
+		}
+	}, field->lifetime());
+	field->heightValue(
+	) | rpl::on_next([=](int h) {
+		if (wrap->height() != h) {
+			wrap->resize(wrap->width(), h);
+		}
+	}, wrap->lifetime());
+	return field;
+}
+
 void ShowSetupBox(std::shared_ptr<Ui::Show> show) {
 	if (!show || !show->valid()) {
 		return;
@@ -704,18 +738,12 @@ void ShowSetupBox(std::shared_ptr<Ui::Show> show) {
 		box->setTitle(rpl::single(u"Set password for tdata"_q));
 		const auto content = box->verticalLayout();
 
-		const auto codeEdit = content->add(
-			object_ptr<Ui::PasswordInput>(
-				content,
-				st::defaultInputField,
-				rpl::single(u"Password"_q)),
-			st::boxRowPadding);
-		const auto confirmEdit = content->add(
-			object_ptr<Ui::PasswordInput>(
-				content,
-				st::defaultInputField,
-				rpl::single(u"Repeat password"_q)),
-			st::boxRowPadding);
+		const auto codeEdit = AddPasswordRow(
+			content,
+			rpl::single(u"Password"_q));
+		const auto confirmEdit = AddPasswordRow(
+			content,
+			rpl::single(u"Repeat password"_q));
 		const auto keyfileEdit = content->add(
 			object_ptr<Ui::InputField>(
 				content,
@@ -830,12 +858,9 @@ void ShowChangeCodeBox(std::shared_ptr<Ui::Show> show) {
 		box->setTitle(rpl::single(u"Change password / keyfile"_q));
 		const auto content = box->verticalLayout();
 
-		const auto oldEdit = content->add(
-			object_ptr<Ui::PasswordInput>(
-				content,
-				st::defaultInputField,
-				rpl::single(u"Current password"_q)),
-			st::boxRowPadding);
+		const auto oldEdit = AddPasswordRow(
+			content,
+			rpl::single(u"Current password"_q));
 
 		const auto hadKeyfile = (clover_vault_requires_keyfile() != 0);
 		Ui::InputField *oldKfEdit = nullptr;
@@ -862,18 +887,12 @@ void ShowChangeCodeBox(std::shared_ptr<Ui::Show> show) {
 			});
 		}
 
-		const auto newEdit = content->add(
-			object_ptr<Ui::PasswordInput>(
-				content,
-				st::defaultInputField,
-				rpl::single(u"New password"_q)),
-			st::boxRowPadding);
-		const auto confirmEdit = content->add(
-			object_ptr<Ui::PasswordInput>(
-				content,
-				st::defaultInputField,
-				rpl::single(u"Repeat new password"_q)),
-			st::boxRowPadding);
+		const auto newEdit = AddPasswordRow(
+			content,
+			rpl::single(u"New password"_q));
+		const auto confirmEdit = AddPasswordRow(
+			content,
+			rpl::single(u"Repeat new password"_q));
 		const auto newKfEdit = content->add(
 			object_ptr<Ui::InputField>(
 				content,

@@ -561,6 +561,39 @@ bool SaveApiKey(const QString &apiKey) {
 	return (f.write(bytes) == bytes.size()) && f.commit();
 }
 
+[[nodiscard]] not_null<Ui::PasswordInput*> AddPasswordRow(
+		not_null<Ui::VerticalLayout*> content,
+		rpl::producer<QString> placeholder,
+		const QString &value = QString()) {
+	const auto wrap = content->add(
+		object_ptr<Ui::RpWidget>(content),
+		st::boxRowPadding);
+	auto *field = new Ui::PasswordInput(
+		wrap,
+		st::defaultInputField,
+		std::move(placeholder),
+		value);
+	const auto initialWidth = std::max(
+		120,
+		st::boxWidth - st::boxRowPadding.left() - st::boxRowPadding.right());
+	field->resizeToWidth(initialWidth);
+	wrap->resize(initialWidth, field->height());
+	wrap->widthValue(
+	) | rpl::on_next([=](int width) {
+		if (width > 0) {
+			field->resizeToWidth(width);
+			field->moveToLeft(0, 0);
+		}
+	}, field->lifetime());
+	field->heightValue(
+	) | rpl::on_next([=](int h) {
+		if (wrap->height() != h) {
+			wrap->resize(wrap->width(), h);
+		}
+	}, wrap->lifetime());
+	return field;
+}
+
 void ShowSettingsDialog(std::shared_ptr<Ui::Show> show) {
 	if (!show || !show->valid()) {
 		return;
@@ -569,13 +602,10 @@ void ShowSettingsDialog(std::shared_ptr<Ui::Show> show) {
 		box->setTitle(rpl::single(u"VirusTotal"_q));
 		const auto content = box->verticalLayout();
 
-		const auto keyEdit = content->add(
-			object_ptr<Ui::PasswordInput>(
-				content,
-				st::defaultInputField,
-				rpl::single(u"API key"_q),
-				LoadApiKey()),
-			st::boxRowPadding);
+		const auto keyEdit = AddPasswordRow(
+			content,
+			rpl::single(u"API key"_q),
+			LoadApiKey());
 
 		Ui::AddSkip(content);
 
