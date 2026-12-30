@@ -124,6 +124,9 @@ void AddJumpListItem(IObjectCollection* collection, const QString& title, const 
 }
 
 void WindowsIntegration::refreshCustomJumpList() {
+	if (!Core::App().activePrimaryWindow()) {
+		return;
+	}
 	auto added = false;
 	auto maxSlots = UINT();
 	auto removed = (IObjectArray*)nullptr;
@@ -175,7 +178,7 @@ bool WindowsIntegration::processEvent(
 		WPARAM wParam,
 		LPARAM lParam,
 		LRESULT *result) {
-	if (msg && msg == _taskbarCreatedMsgId) {
+	if (msg && msg == _taskbarCreatedMsgId && Core::App().activePrimaryWindow()) {
 		if (!_taskbarList) {
 			_taskbarList = base::WinRT::TryCreateInstance<ITaskbarList3>(
 				CLSID_TaskbarList,
