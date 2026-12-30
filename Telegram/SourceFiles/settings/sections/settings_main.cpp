@@ -562,18 +562,6 @@ void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 		},
 		.keywords = { u"vault"_q, u"tdata"_q, u"encrypt"_q, u"password"_q, u"rust"_q },
 	});
-	builder.addButton({
-		.id = u"clovergram/virustotal"_q,
-		.title = rpl::single(u"VirusTotal"_q),
-		.icon = HoursGramIcon(st::hoursgramIconPrivacy),
-		.label = VirusTotalStatusLabel(),
-		.onClick = [=] {
-			if (controller) {
-				HoursGram::VirusTotal::ShowSettingsDialog(controller->uiShow());
-			}
-		},
-		.keywords = { u"virustotal"_q, u"vt"_q, u"scan"_q, u"virus"_q, u"api"_q },
-	});
 
 	addGroup(u"Chats and look"_q, u"Чаты и оформление"_q);
 	builder.addSectionButton({
@@ -656,6 +644,18 @@ void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 			}
 		},
 		.keywords = { u"music"_q, u"player"_q, u"lyrics"_q },
+	});
+	builder.addButton({
+		.id = u"clovergram/virustotal"_q,
+		.title = rpl::single(u"VirusTotal"_q),
+		.icon = HoursGramIcon(st::hoursgramIconPrivacy),
+		.label = VirusTotalStatusLabel(),
+		.onClick = [=] {
+			if (controller) {
+				HoursGram::VirusTotal::ShowSettingsDialog(controller->uiShow());
+			}
+		},
+		.keywords = { u"virustotal"_q, u"vt"_q, u"scan"_q, u"virus"_q, u"api"_q },
 	});
 	builder.addButton({
 		.id = u"hoursgram/code"_q,
