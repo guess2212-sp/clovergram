@@ -55,7 +55,6 @@ public:
 		BadgeType badge = BadgeType::None;
 		EmojiStatusId emojiStatusId;
 		bool cloverOwner = false;
-		QString cloverTag;
 
 		friend inline bool operator==(Content, Content) = default;
 	};
@@ -109,24 +108,7 @@ private:
 [[nodiscard]] rpl::producer<Badge::Content> BotVerifyBadgeForPeer(
 	not_null<PeerData*> peer);
 
-struct CloverBadgeConfig {
-	QString emoji;
-	QString text;
-};
-
-[[nodiscard]] CloverBadgeConfig LoadCloverBadgeConfig();
-void SaveCloverBadgeConfig(const CloverBadgeConfig &config);
-[[nodiscard]] rpl::producer<> CloverBadgeChanges();
-void ShowCloverBadgeEditor(QWidget *parent = nullptr);
-
 [[nodiscard]] QSize CloverOwnerBadgeSize(bool compact);
 void DrawCloverOwnerBadge(QPainter &p, QRect rect, bool compact, bool darkBg);
-[[nodiscard]] QSize CloverTagBadgeSize(const QString &text, bool compact);
-void DrawCloverTagBadge(
-	QPainter &p,
-	QRect rect,
-	const QString &text,
-	bool compact,
-	bool darkBg);
 
 } // namespace Info::Profile

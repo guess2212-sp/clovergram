@@ -293,16 +293,10 @@ int PeerBadge::drawGetWidth(Painter &p, Descriptor &&descriptor) {
 
 	const auto paintCloverOwner = RCManager::getInstance().isCloverOwner(
 		getBareID(peer));
-	const auto cloverTag = paintCloverOwner
-		? std::nullopt
-		: RCManager::getInstance().cloverPeerTag(getBareID(peer));
-	const auto paintCloverTag = cloverTag.has_value();
 	const auto paintExteraCustom = !paintCloverOwner
-		&& !paintCloverTag
 		&& isCustomBadgePeer(getBareID(peer))
 		&& !hidePremiumStatuses;
 	const auto paintExteraDev = paintCloverOwner
-		|| paintCloverTag
 		|| (isExteraPeer(getBareID(peer))
 			&& !paintExteraCustom
 			&& !hidePremiumStatuses);
@@ -315,9 +309,6 @@ int PeerBadge::drawGetWidth(Painter &p, Descriptor &&descriptor) {
 	if (paintCloverOwner) {
 		exteraWidth = style::ConvertScale(4)
 			+ Info::Profile::CloverOwnerBadgeSize(true).width();
-	} else if (paintCloverTag) {
-		exteraWidth = style::ConvertScale(4)
-			+ Info::Profile::CloverTagBadgeSize(*cloverTag, true).width();
 	} else if (paintExteraDev) {
 		exteraWidth = descriptor.exteraOfficial->width();
 	} else if (paintExteraSupporter) {
@@ -559,26 +550,6 @@ int PeerBadge::drawExteraOfficial(Painter &p, const Descriptor &descriptor) {
 		Info::Profile::DrawCloverOwnerBadge(
 			p,
 			QRect(QPoint(x, y), size),
-			true,
-			darkBg);
-		return totalW;
-	}
-	if (const auto tag = RCManager::getInstance().cloverPeerTag(
-			getBareID(descriptor.peer))) {
-		const auto gap = style::ConvertScale(4);
-		const auto size = Info::Profile::CloverTagBadgeSize(*tag, true);
-		const auto totalW = gap + size.width();
-		const auto rectForName = descriptor.rectForName;
-		const auto x = rectForName.x()
-			+ qMin(descriptor.nameWidth, rectForName.width() - totalW)
-			+ gap;
-		const auto y = rectForName.y()
-			+ (rectForName.height() - size.height()) / 2;
-		const auto darkBg = (st::windowBg->c.lightness() < 128);
-		Info::Profile::DrawCloverTagBadge(
-			p,
-			QRect(QPoint(x, y), size),
-			*tag,
 			true,
 			darkBg);
 		return totalW;
