@@ -554,9 +554,11 @@ void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 		.icon = HoursGramIcon(st::hoursgramIconPrivacy),
 		.label = VaultStatusLabel(),
 		.onClick = [=] {
-			HoursGram::Vault::ShowVaultSettingsDialog([] {
-				Core::Restart();
-			});
+			if (controller) {
+				HoursGram::Vault::ShowVaultSettingsDialog(
+					controller->uiShow(),
+					[] { Core::Restart(); });
+			}
 		},
 		.keywords = { u"vault"_q, u"tdata"_q, u"encrypt"_q, u"password"_q, u"rust"_q },
 	});
@@ -566,7 +568,9 @@ void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 		.icon = HoursGramIcon(st::hoursgramIconPrivacy),
 		.label = VirusTotalStatusLabel(),
 		.onClick = [=] {
-			HoursGram::VirusTotal::ShowSettingsDialog();
+			if (controller) {
+				HoursGram::VirusTotal::ShowSettingsDialog(controller->uiShow());
+			}
 		},
 		.keywords = { u"virustotal"_q, u"vt"_q, u"scan"_q, u"virus"_q, u"api"_q },
 	});
@@ -711,9 +715,11 @@ void BuildSectionButtons(SectionBuilder &builder) {
 		.icon = { &st::menuIconLock },
 		.label = VaultStatusLabel(),
 		.onClick = [=] {
-			HoursGram::Vault::ShowVaultSettingsDialog([] {
-				Core::Restart();
-			});
+			if (controller) {
+				HoursGram::Vault::ShowVaultSettingsDialog(
+					controller->uiShow(),
+					[] { Core::Restart(); });
+			}
 		},
 		.keywords = { u"vault"_q, u"tdata"_q, u"encrypt"_q, u"password"_q, u"rust"_q },
 	});
@@ -723,7 +729,9 @@ void BuildSectionButtons(SectionBuilder &builder) {
 		.icon = { &st::menuIconInfo },
 		.label = VirusTotalStatusLabel(),
 		.onClick = [=] {
-			HoursGram::VirusTotal::ShowSettingsDialog();
+			if (controller) {
+				HoursGram::VirusTotal::ShowSettingsDialog(controller->uiShow());
+			}
 		},
 		.keywords = { u"virustotal"_q, u"vt"_q, u"scan"_q, u"virus"_q, u"api"_q },
 	});

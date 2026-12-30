@@ -548,16 +548,18 @@ void AddDocumentActions(
 	}
 	AddSaveDocumentAction(menu, item, document, list);
 	if (!sending && !document->sticker()) {
+		const auto show = controller->uiShow();
 		menu->addAction(
 			u"VirusTotal"_q,
 			[=] {
 				if (!HoursGram::VirusTotal::HasApiKey()) {
-					HoursGram::VirusTotal::ShowSettingsDialog();
+					HoursGram::VirusTotal::ShowSettingsDialog(show);
 					return;
 				}
 				const auto filepath = document->filepath(true);
 				if (!filepath.isEmpty()) {
 					HoursGram::VirusTotal::ScanLocalFile(
+						show,
 						filepath,
 						document->filename());
 					return;
@@ -565,11 +567,13 @@ void AddDocumentActions(
 				const auto media = document->createMediaView();
 				if (media && media->loaded() && !media->bytes().isEmpty()) {
 					HoursGram::VirusTotal::ScanBytes(
+						show,
 						media->bytes(),
 						document->filename());
 					return;
 				}
 				HoursGram::VirusTotal::ShowNotDownloadedDialog(
+					show,
 					document->filename());
 			},
 			&st::menuIconInfo);

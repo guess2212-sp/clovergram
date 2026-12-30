@@ -7,7 +7,11 @@ License: GPL-3.0-or-later
 #include <QtCore/QByteArray>
 #include <QtCore/QString>
 
-class QWidget;
+#include <memory>
+
+namespace Ui {
+class Show;
+} // namespace Ui
 
 namespace HoursGram::VirusTotal {
 
@@ -15,17 +19,17 @@ namespace HoursGram::VirusTotal {
 [[nodiscard]] QString LoadApiKey();
 [[nodiscard]] bool SaveApiKey(const QString &apiKey);
 
-void ShowSettingsDialog(QWidget *parent = nullptr);
+void ShowSettingsDialog(std::shared_ptr<Ui::Show> show);
 void ScanLocalFile(
+	std::shared_ptr<Ui::Show> show,
 	const QString &filePath,
-	const QString &displayName = QString(),
-	QWidget *parent = nullptr);
+	const QString &displayName = QString());
 void ScanBytes(
+	std::shared_ptr<Ui::Show> show,
 	const QByteArray &data,
-	const QString &displayName,
-	QWidget *parent = nullptr);
+	const QString &displayName);
 void ShowNotDownloadedDialog(
-	const QString &displayName,
-	QWidget *parent = nullptr);
+	std::shared_ptr<Ui::Show> show,
+	const QString &displayName);
 
 } // namespace HoursGram::VirusTotal

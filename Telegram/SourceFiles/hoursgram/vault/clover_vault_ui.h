@@ -8,6 +8,11 @@ License: GPL-3.0-or-later
 #include <QtCore/QtGlobal>
 
 #include <functional>
+#include <memory>
+
+namespace Ui {
+class Show;
+} // namespace Ui
 
 namespace HoursGram::Vault {
 
@@ -28,7 +33,9 @@ void EnsureInitialized();
 // Called before Local::start(). Returns false if the user cancelled unlock.
 [[nodiscard]] bool EnsureUnlockedOnStartup();
 
-// Opens the standalone CloverGram Vault management dialog from Main Settings.
-void ShowVaultSettingsDialog(const std::function<void()> &onRestart);
+// Opens the in-app CloverGram Vault overlay box from Main Settings.
+void ShowVaultSettingsDialog(
+	std::shared_ptr<Ui::Show> show,
+	const std::function<void()> &onRestart);
 
 } // namespace HoursGram::Vault

@@ -5,6 +5,18 @@ License: GPL-3.0-or-later
 #include "hoursgram/virustotal/clover_virustotal.h"
 
 #include "settings.h"
+#include "settings/settings_common.h"
+#include "ui/layers/generic_box.h"
+#include "ui/layers/show.h"
+#include "ui/vertical_list.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/fields/password_input.h"
+#include "ui/widgets/labels.h"
+#include "ui/wrap/vertical_layout.h"
+
+#include "styles/style_layers.h"
+#include "styles/style_settings.h"
+#include "styles/style_widgets.h"
 
 #include <QtCore/QBuffer>
 #include <QtCore/QCryptographicHash>
@@ -19,26 +31,20 @@ License: GPL-3.0-or-later
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtGui/QClipboard>
+#include <QtGui/QColor>
 #include <QtGui/QGuiApplication>
 #include <QtNetwork/QHttpMultiPart>
 #include <QtNetwork/QHttpPart>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
-#include <QtWidgets/QCheckBox>
-#include <QtWidgets/QDialog>
 #include <QtWidgets/QFileDialog>
-#include <QtWidgets/QHBoxLayout>
-#include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
-#include <QtWidgets/QPlainTextEdit>
-#include <QtWidgets/QPushButton>
-#include <QtWidgets/QStyle>
-#include <QtWidgets/QVBoxLayout>
 
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace HoursGram::VirusTotal {
 namespace {
@@ -49,36 +55,6 @@ constexpr auto kMaxUploadLimit = qint64(650) * 1024 * 1024;
 constexpr auto kPollIntervalMs = 4000;
 constexpr auto kMaxPollAttempts = 30;
 constexpr auto kHashChunkBytes = qint64(64) * 1024;
-
-void ApplyMonochromeStyle(QDialog &dialog, bool modal) {
-	dialog.setStyleSheet(QString::fromLatin1(
-		"QDialog { background-color: #1c1c1e; color: #e5e5e7; }"
-		"QLabel { color: #e5e5e7; font-size: 13px; }"
-		"QLabel#vtTitle { font-size: 16px; font-weight: 600; color: #f2f2f4; }"
-		"QLabel#vtSub { color: #8e8e93; font-size: 12px; }"
-		"QLabel#vtErr { color: #ff6b6b; font-size: 12px; }"
-		"QLineEdit { background-color: #242426; color: #f2f2f4; "
-		"border: 1px solid #343438; border-radius: 6px; padding: 8px 10px; "
-		"font-size: 13px; }"
-		"QLineEdit:focus { border: 1px solid #5a5a60; }"
-		"QPlainTextEdit { background-color: #242426; color: #d1d1d6; "
-		"border: 1px solid #343438; border-radius: 6px; padding: 8px; "
-		"font-family: Consolas, 'Cascadia Mono', monospace; font-size: 12px; }"
-		"QCheckBox { color: #c7c7cc; font-size: 12px; spacing: 8px; }"
-		"QCheckBox::indicator { width: 14px; height: 14px; border-radius: 3px; "
-		"border: 1px solid #48484e; background-color: #242426; }"
-		"QCheckBox::indicator:checked { background-color: #8e8e93; "
-		"border: 1px solid #a1a1a6; }"
-		"QPushButton { background-color: #2c2c2e; color: #e5e5e7; "
-		"border: 1px solid #3a3a3e; border-radius: 6px; padding: 8px 14px; "
-		"font-size: 13px; }"
-		"QPushButton:hover { background-color: #36363a; }"
-		"QPushButton:pressed { background-color: #242426; }"
-		"QPushButton:disabled { color: #6c6c72; background-color: #222224; "
-		"border: 1px solid #2e2e32; }"));
-	dialog.setMinimumWidth(400);
-	dialog.setModal(modal);
-}
 
 [[nodiscard]] QString ConfigPath() {
 	const auto working = cWorkingDir();
@@ -179,9 +155,12 @@ struct ScanSummary {
 			out.flagged.push_back(line);
 		}
 	}
-	std::sort(out.flagged.begin(), out.flagged.end(), [](const QString &a, const QString &b) {
-		return a.compare(b, Qt::CaseInsensitive) < 0;
-	});
+	std::sort(
+		out.flagged.begin(),
+		out.flagged.end(),
+		[](const QString &a, const QString &b) {
+			return a.compare(b, Qt::CaseInsensitive) < 0;
+		});
 	return out;
 }
 
@@ -218,181 +197,296 @@ struct ScanPayload {
 	qint64 size = 0;
 };
 
-void StartScanDialog(ScanPayload payload, QWidget *parent) {
+void StartScanBox(std::shared_ptr<Ui::Show> show, ScanPayload payload) {
+	if (!show || !show->valid()) {
+		return;
+	}
 	const auto apiKey = LoadApiKey();
 	if (apiKey.isEmpty()) {
-		ShowSettingsDialog(parent);
+		ShowSettingsDialog(show);
 		return;
 	}
 
-	auto *dialog = new QDialog(parent);
-	dialog->setAttribute(Qt::WA_DeleteOnClose);
-	dialog->setWindowTitle(u"CloverGram"_q);
-	ApplyMonochromeStyle(*dialog, false);
-	dialog->setMinimumWidth(440);
-
-	auto *layout = new QVBoxLayout(dialog);
-	layout->setContentsMargins(20, 18, 20, 18);
-	layout->setSpacing(10);
-
-	auto *title = new QLabel(u"VirusTotal"_q, dialog);
-	title->setObjectName(QString::fromLatin1("vtTitle"));
-	layout->addWidget(title);
-
-	const auto shownName = payload.displayName.isEmpty()
-		? QFileInfo(payload.filePath).fileName()
-		: payload.displayName;
-	auto *metaLabel = new QLabel(
-		u"%1 · %2"_q.arg(shownName, FormatSize(payload.size)),
-		dialog);
-	metaLabel->setObjectName(QString::fromLatin1("vtSub"));
-	metaLabel->setWordWrap(true);
-	layout->addWidget(metaLabel);
-
-	auto *hashEdit = new QLineEdit(payload.sha256, dialog);
-	hashEdit->setReadOnly(true);
-	hashEdit->setCursorPosition(0);
-	layout->addWidget(hashEdit);
-
-	auto *statusLabel = new QLabel(u"Checking hash..."_q, dialog);
-	statusLabel->setWordWrap(true);
-	layout->addWidget(statusLabel);
-
-	auto *detailsBox = new QPlainTextEdit(dialog);
-	detailsBox->setReadOnly(true);
-	detailsBox->setMaximumHeight(180);
-	detailsBox->hide();
-	layout->addWidget(detailsBox);
-
-	auto *btnRow = new QHBoxLayout();
-	btnRow->setSpacing(8);
-	auto *uploadBtn = new QPushButton(u"Upload"_q, dialog);
-	uploadBtn->hide();
-	auto *copyBtn = new QPushButton(u"Copy hash"_q, dialog);
-	auto *copyLinkBtn = new QPushButton(u"Copy link"_q, dialog);
-	copyLinkBtn->hide();
-	auto *closeBtn = new QPushButton(u"Close"_q, dialog);
-	btnRow->addWidget(uploadBtn);
-	btnRow->addWidget(copyBtn);
-	btnRow->addWidget(copyLinkBtn);
-	btnRow->addStretch();
-	btnRow->addWidget(closeBtn);
-	layout->addLayout(btnRow);
-
-	auto *net = new QNetworkAccessManager(dialog);
-	auto *pollTimer = new QTimer(dialog);
-	pollTimer->setSingleShot(true);
-
-	struct RuntimeState {
-		QPointer<QNetworkReply> activeReply;
-		QString analysisId;
-		int pollCount = 0;
-		bool closed = false;
-	};
-	auto state = std::make_shared<RuntimeState>();
 	const auto sharedPayload = std::make_shared<ScanPayload>(std::move(payload));
+	show->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(u"VirusTotal"_q));
+		const auto content = box->verticalLayout();
 
-	QObject::connect(dialog, &QObject::destroyed, [state] {
-		state->closed = true;
-		if (state->activeReply) {
-			state->activeReply->abort();
-		}
-	});
-	QObject::connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::close);
-	QObject::connect(copyBtn, &QPushButton::clicked, dialog, [sharedPayload] {
-		if (auto *cb = QGuiApplication::clipboard()) {
-			cb->setText(sharedPayload->sha256);
-		}
-	});
-	QObject::connect(copyLinkBtn, &QPushButton::clicked, dialog, [sharedPayload] {
-		if (auto *cb = QGuiApplication::clipboard()) {
-			cb->setText(
-				u"https://www.virustotal.com/gui/file/%1"_q.arg(
-					sharedPayload->sha256));
-		}
-	});
+		const auto shownName = sharedPayload->displayName.isEmpty()
+			? QFileInfo(sharedPayload->filePath).fileName()
+			: sharedPayload->displayName;
+		content->add(
+			object_ptr<Ui::FlatLabel>(
+				content,
+				u"%1 · %2"_q.arg(shownName, FormatSize(sharedPayload->size)),
+				st::boxLabel),
+			st::boxRowPadding);
 
-	const auto setError = [statusLabel, uploadBtn](const QString &text) {
-		statusLabel->setObjectName(QString::fromLatin1("vtErr"));
-		statusLabel->style()->unpolish(statusLabel);
-		statusLabel->style()->polish(statusLabel);
-		statusLabel->setText(text);
-		uploadBtn->setEnabled(true);
-	};
+		Ui::AddSkip(content, st::boxRowPadding.top());
 
-	const auto setNormal = [statusLabel](const QString &text) {
-		statusLabel->setObjectName(QString());
-		statusLabel->style()->unpolish(statusLabel);
-		statusLabel->style()->polish(statusLabel);
-		statusLabel->setText(text);
-	};
+		const auto hashLabel = content->add(
+			object_ptr<Ui::FlatLabel>(
+				content,
+				sharedPayload->sha256,
+				st::boxLabel),
+			st::boxRowPadding);
+		hashLabel->setSelectable(true);
+		hashLabel->setBreakEverywhere(true);
 
-	const auto showSummary = [
-		statusLabel,
-		detailsBox,
-		uploadBtn,
-		copyLinkBtn,
-		setNormal,
-		setError,
-		dialog
-	](const ScanSummary &s) {
+		Ui::AddSkip(content);
+
+		const auto statusLabel = content->add(
+			object_ptr<Ui::FlatLabel>(
+				content,
+				u"Checking hash..."_q,
+				st::boxLabel),
+			st::boxRowPadding);
+
+		const auto detailsLabel = content->add(
+			object_ptr<Ui::FlatLabel>(content, QString(), st::boxLabel),
+			st::boxRowPadding);
+		detailsLabel->setSelectable(true);
+		detailsLabel->setBreakEverywhere(true);
+		detailsLabel->hide();
+
+		Ui::AddSkip(content);
+
+		const auto uploadBtn = Settings::AddButtonWithIcon(
+			content,
+			rpl::single(u"Upload file"_q),
+			st::settingsButtonNoIcon);
 		uploadBtn->hide();
-		copyLinkBtn->show();
-		const auto line = (s.suspicious > 0)
-			? u"%1 / %2 malicious · %3 suspicious"_q
-				.arg(s.malicious)
-				.arg(s.total)
-				.arg(s.suspicious)
-			: u"%1 / %2 malicious"_q.arg(s.malicious).arg(s.total);
-		if (s.malicious > 0) {
-			setError(line);
-		} else {
-			setNormal(line);
-		}
-		if (!s.flagged.isEmpty()) {
-			detailsBox->setPlainText(s.flagged.join(QLatin1Char('\n')));
-			detailsBox->show();
-		} else {
-			detailsBox->hide();
-		}
-		dialog->adjustSize();
-	};
 
-	const auto pollAnalysis = std::make_shared<std::function<void()>>();
-	*pollAnalysis = [
-		dialog,
-		net,
-		pollTimer,
-		state,
-		apiKey,
-		setNormal,
-		setError,
-		showSummary,
-		pollAnalysis
-	] {
-		if (state->closed || state->analysisId.isEmpty()) {
-			return;
-		}
-		++state->pollCount;
-		if (state->pollCount > kMaxPollAttempts) {
-			setError(u"Timed out waiting for analysis."_q);
-			return;
-		}
-		setNormal(u"Analyzing... (%1s)"_q.arg(
-			(state->pollCount - 1) * (kPollIntervalMs / 1000)));
-		const auto url = QString::fromLatin1(kVtApiBase)
-			+ u"/analyses/"_q
-			+ QString::fromLatin1(QUrl::toPercentEncoding(state->analysisId));
-		auto *reply = net->get(MakeVtRequest(url, apiKey));
+		const auto copyHashBtn = Settings::AddButtonWithIcon(
+			content,
+			rpl::single(u"Copy hash"_q),
+			st::settingsButtonNoIcon);
+		copyHashBtn->setClickedCallback([=] {
+			if (auto *cb = QGuiApplication::clipboard()) {
+				cb->setText(sharedPayload->sha256);
+			}
+		});
+
+		const auto copyLinkBtn = Settings::AddButtonWithIcon(
+			content,
+			rpl::single(u"Copy report link"_q),
+			st::settingsButtonNoIcon);
+		copyLinkBtn->hide();
+		copyLinkBtn->setClickedCallback([=] {
+			if (auto *cb = QGuiApplication::clipboard()) {
+				cb->setText(
+					u"https://www.virustotal.com/gui/file/%1"_q.arg(
+						sharedPayload->sha256));
+			}
+		});
+
+		box->addButton(rpl::single(u"Close"_q), [=] {
+			box->closeBox();
+		});
+
+		auto *net = new QNetworkAccessManager(box.get());
+		auto *pollTimer = new QTimer(box.get());
+		pollTimer->setSingleShot(true);
+
+		struct RuntimeState {
+			QPointer<QNetworkReply> activeReply;
+			QString analysisId;
+			int pollCount = 0;
+			bool closed = false;
+		};
+		auto state = std::make_shared<RuntimeState>();
+		box->lifetime().add([state] {
+			state->closed = true;
+			if (state->activeReply) {
+				state->activeReply->abort();
+			}
+		});
+
+		const auto setError = [=](const QString &text) {
+			statusLabel->setTextColorOverride(QColor(0xff, 0x6b, 0x6b));
+			statusLabel->setText(text);
+			uploadBtn->setDisabled(false);
+		};
+		const auto setNormal = [=](const QString &text) {
+			statusLabel->setTextColorOverride(std::nullopt);
+			statusLabel->setText(text);
+		};
+		const auto showSummary = [=](const ScanSummary &s) {
+			uploadBtn->hide();
+			copyLinkBtn->show();
+			const auto line = (s.suspicious > 0)
+				? u"%1 / %2 malicious · %3 suspicious"_q
+					.arg(s.malicious)
+					.arg(s.total)
+					.arg(s.suspicious)
+				: u"%1 / %2 malicious"_q.arg(s.malicious).arg(s.total);
+			if (s.malicious > 0) {
+				setError(line);
+			} else {
+				setNormal(line);
+			}
+			if (!s.flagged.isEmpty()) {
+				detailsLabel->setText(s.flagged.join(QLatin1Char('\n')));
+				detailsLabel->show();
+			} else {
+				detailsLabel->hide();
+			}
+		};
+
+		const auto pollAnalysis = std::make_shared<std::function<void()>>();
+		*pollAnalysis = [=] {
+			if (state->closed || state->analysisId.isEmpty()) {
+				return;
+			}
+			++state->pollCount;
+			if (state->pollCount > kMaxPollAttempts) {
+				setError(u"Timed out waiting for analysis."_q);
+				return;
+			}
+			setNormal(u"Analyzing... (%1s)"_q.arg(
+				(state->pollCount - 1) * (kPollIntervalMs / 1000)));
+			const auto url = QString::fromLatin1(kVtApiBase)
+				+ u"/analyses/"_q
+				+ QString::fromLatin1(QUrl::toPercentEncoding(state->analysisId));
+			auto *reply = net->get(MakeVtRequest(url, apiKey));
+			state->activeReply = reply;
+			QObject::connect(reply, &QNetworkReply::finished, box.get(), [=] {
+				reply->deleteLater();
+				if (state->closed) {
+					return;
+				}
+				const auto code = reply->attribute(
+					QNetworkRequest::HttpStatusCodeAttribute).toInt();
+				const auto body = reply->readAll();
+				if (reply->error() != QNetworkReply::NoError || code != 200) {
+					setError(DescribeHttpError(code, reply, body));
+					return;
+				}
+				const auto attrs = QJsonDocument::fromJson(body)
+					.object()
+					.value(u"data"_q)
+					.toObject()
+					.value(u"attributes"_q)
+					.toObject();
+				if (attrs.value(u"status"_q).toString() == u"completed"_q) {
+					showSummary(ParseReport(
+						attrs.value(u"stats"_q).toObject(),
+						attrs.value(u"results"_q).toObject()));
+					return;
+				}
+				pollTimer->start(kPollIntervalMs);
+			});
+		};
+
+		QObject::connect(pollTimer, &QTimer::timeout, box.get(), [=] {
+			(*pollAnalysis)();
+		});
+
+		const auto postMultipart = [=](const QString &uploadUrl) {
+			auto *multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
+			QHttpPart filePart;
+			const auto safeName = SanitizeUploadFilename(shownName);
+			filePart.setRawHeader(
+				"Content-Disposition",
+				u"form-data; name=\"file\"; filename=\"%1\""_q
+					.arg(safeName)
+					.toUtf8());
+			filePart.setHeader(
+				QNetworkRequest::ContentTypeHeader,
+				u"application/octet-stream"_q);
+
+			if (!sharedPayload->filePath.isEmpty()) {
+				auto *file = new QFile(sharedPayload->filePath, multi);
+				if (!file->open(QIODevice::ReadOnly)) {
+					delete multi;
+					setError(u"Cannot read file."_q);
+					return;
+				}
+				filePart.setBodyDevice(file);
+			} else {
+				auto *buf = new QBuffer(&sharedPayload->bytes, multi);
+				buf->open(QIODevice::ReadOnly);
+				filePart.setBodyDevice(buf);
+			}
+			multi->append(filePart);
+
+			setNormal(u"Uploading..."_q);
+			auto *reply = net->post(MakeVtRequest(uploadUrl, apiKey), multi);
+			multi->setParent(reply);
+			state->activeReply = reply;
+			QObject::connect(reply, &QNetworkReply::finished, box.get(), [=] {
+				reply->deleteLater();
+				if (state->closed) {
+					return;
+				}
+				const auto code = reply->attribute(
+					QNetworkRequest::HttpStatusCodeAttribute).toInt();
+				const auto body = reply->readAll();
+				if (reply->error() != QNetworkReply::NoError || code != 200) {
+					setError(DescribeHttpError(code, reply, body));
+					return;
+				}
+				const auto id = QJsonDocument::fromJson(body)
+					.object()
+					.value(u"data"_q)
+					.toObject()
+					.value(u"id"_q)
+					.toString();
+				if (id.isEmpty()) {
+					setError(u"Unexpected VirusTotal response."_q);
+					return;
+				}
+				state->analysisId = id;
+				state->pollCount = 0;
+				(*pollAnalysis)();
+			});
+		};
+
+		uploadBtn->setClickedCallback([=] {
+			if (sharedPayload->size <= 0 || sharedPayload->size > kMaxUploadLimit) {
+				setError(u"File exceeds 650 MiB limit."_q);
+				return;
+			}
+			uploadBtn->setDisabled(true);
+			if (sharedPayload->size <= kDirectUploadLimit) {
+				postMultipart(QString::fromLatin1(kVtApiBase) + u"/files"_q);
+				return;
+			}
+			setNormal(u"Requesting upload URL..."_q);
+			const auto url = QString::fromLatin1(kVtApiBase)
+				+ u"/files/upload_url"_q;
+			auto *reply = net->get(MakeVtRequest(url, apiKey));
+			state->activeReply = reply;
+			QObject::connect(reply, &QNetworkReply::finished, box.get(), [=] {
+				reply->deleteLater();
+				if (state->closed) {
+					return;
+				}
+				const auto code = reply->attribute(
+					QNetworkRequest::HttpStatusCodeAttribute).toInt();
+				const auto body = reply->readAll();
+				if (reply->error() != QNetworkReply::NoError || code != 200) {
+					setError(DescribeHttpError(code, reply, body));
+					return;
+				}
+				const auto uploadUrl = QJsonDocument::fromJson(body)
+					.object()
+					.value(u"data"_q)
+					.toString();
+				if (uploadUrl.isEmpty()) {
+					setError(u"Missing upload URL."_q);
+					return;
+				}
+				postMultipart(uploadUrl);
+			});
+		});
+
+		const auto lookupUrl = QString::fromLatin1(kVtApiBase)
+			+ u"/files/"_q
+			+ sharedPayload->sha256;
+		auto *reply = net->get(MakeVtRequest(lookupUrl, apiKey));
 		state->activeReply = reply;
-		QObject::connect(reply, &QNetworkReply::finished, dialog, [
-			reply,
-			pollTimer,
-			state,
-			setError,
-			showSummary,
-			pollAnalysis
-		] {
+		QObject::connect(reply, &QNetworkReply::finished, box.get(), [=] {
 			reply->deleteLater();
 			if (state->closed) {
 				return;
@@ -400,6 +494,11 @@ void StartScanDialog(ScanPayload payload, QWidget *parent) {
 			const auto code = reply->attribute(
 				QNetworkRequest::HttpStatusCodeAttribute).toInt();
 			const auto body = reply->readAll();
+			if (code == 404) {
+				setNormal(u"Not found on VirusTotal."_q);
+				uploadBtn->show();
+				return;
+			}
 			if (reply->error() != QNetworkReply::NoError || code != 200) {
 				setError(DescribeHttpError(code, reply, body));
 				return;
@@ -410,193 +509,11 @@ void StartScanDialog(ScanPayload payload, QWidget *parent) {
 				.toObject()
 				.value(u"attributes"_q)
 				.toObject();
-			const auto status = attrs.value(u"status"_q).toString();
-			if (status == u"completed"_q) {
-				const auto summary = ParseReport(
-					attrs.value(u"stats"_q).toObject(),
-					attrs.value(u"results"_q).toObject());
-				showSummary(summary);
-				return;
-			}
-			pollTimer->start(kPollIntervalMs);
+			showSummary(ParseReport(
+				attrs.value(u"last_analysis_stats"_q).toObject(),
+				attrs.value(u"last_analysis_results"_q).toObject()));
 		});
-	};
-
-	QObject::connect(pollTimer, &QTimer::timeout, dialog, [pollAnalysis] {
-		(*pollAnalysis)();
-	});
-
-	const auto postMultipart = [
-		dialog,
-		net,
-		state,
-		sharedPayload,
-		apiKey,
-		shownName,
-		setNormal,
-		setError,
-		pollAnalysis
-	](const QString &uploadUrl) {
-		auto *multi = new QHttpMultiPart(QHttpMultiPart::FormDataType);
-		QHttpPart filePart;
-		const auto safeName = SanitizeUploadFilename(shownName);
-		filePart.setRawHeader(
-			"Content-Disposition",
-			u"form-data; name=\"file\"; filename=\"%1\""_q.arg(safeName).toUtf8());
-		filePart.setHeader(
-			QNetworkRequest::ContentTypeHeader,
-			u"application/octet-stream"_q);
-
-		if (!sharedPayload->filePath.isEmpty()) {
-			auto *file = new QFile(sharedPayload->filePath, multi);
-			if (!file->open(QIODevice::ReadOnly)) {
-				delete multi;
-				setError(u"Cannot read file."_q);
-				return;
-			}
-			filePart.setBodyDevice(file);
-		} else {
-			auto *buf = new QBuffer(&sharedPayload->bytes, multi);
-			buf->open(QIODevice::ReadOnly);
-			filePart.setBodyDevice(buf);
-		}
-		multi->append(filePart);
-
-		setNormal(u"Uploading..."_q);
-		auto *reply = net->post(MakeVtRequest(uploadUrl, apiKey), multi);
-		multi->setParent(reply);
-		state->activeReply = reply;
-		QObject::connect(reply, &QNetworkReply::finished, dialog, [
-			reply,
-			state,
-			setError,
-			pollAnalysis
-		] {
-			reply->deleteLater();
-			if (state->closed) {
-				return;
-			}
-			const auto code = reply->attribute(
-				QNetworkRequest::HttpStatusCodeAttribute).toInt();
-			const auto body = reply->readAll();
-			if (reply->error() != QNetworkReply::NoError || code != 200) {
-				setError(DescribeHttpError(code, reply, body));
-				return;
-			}
-			const auto id = QJsonDocument::fromJson(body)
-				.object()
-				.value(u"data"_q)
-				.toObject()
-				.value(u"id"_q)
-				.toString();
-			if (id.isEmpty()) {
-				setError(u"Unexpected VirusTotal response."_q);
-				return;
-			}
-			state->analysisId = id;
-			state->pollCount = 0;
-			(*pollAnalysis)();
-		});
-	};
-
-	QObject::connect(uploadBtn, &QPushButton::clicked, dialog, [
-		dialog,
-		net,
-		state,
-		sharedPayload,
-		apiKey,
-		uploadBtn,
-		setNormal,
-		setError,
-		postMultipart
-	] {
-		if (sharedPayload->size <= 0 || sharedPayload->size > kMaxUploadLimit) {
-			setError(u"File exceeds 650 MiB limit."_q);
-			return;
-		}
-		uploadBtn->setEnabled(false);
-		if (sharedPayload->size <= kDirectUploadLimit) {
-			postMultipart(QString::fromLatin1(kVtApiBase) + u"/files"_q);
-			return;
-		}
-		setNormal(u"Requesting upload URL..."_q);
-		const auto url = QString::fromLatin1(kVtApiBase) + u"/files/upload_url"_q;
-		auto *reply = net->get(MakeVtRequest(url, apiKey));
-		state->activeReply = reply;
-		QObject::connect(reply, &QNetworkReply::finished, dialog, [
-			reply,
-			state,
-			setError,
-			postMultipart
-		] {
-			reply->deleteLater();
-			if (state->closed) {
-				return;
-			}
-			const auto code = reply->attribute(
-				QNetworkRequest::HttpStatusCodeAttribute).toInt();
-			const auto body = reply->readAll();
-			if (reply->error() != QNetworkReply::NoError || code != 200) {
-				setError(DescribeHttpError(code, reply, body));
-				return;
-			}
-			const auto uploadUrl = QJsonDocument::fromJson(body)
-				.object()
-				.value(u"data"_q)
-				.toString();
-			if (uploadUrl.isEmpty()) {
-				setError(u"Missing upload URL."_q);
-				return;
-			}
-			postMultipart(uploadUrl);
-		});
-	});
-
-	dialog->show();
-
-	// Start with private SHA-256 lookup before any file upload.
-	const auto lookupUrl = QString::fromLatin1(kVtApiBase)
-		+ u"/files/"_q
-		+ sharedPayload->sha256;
-	auto *reply = net->get(MakeVtRequest(lookupUrl, apiKey));
-	state->activeReply = reply;
-	QObject::connect(reply, &QNetworkReply::finished, dialog, [
-		reply,
-		state,
-		uploadBtn,
-		setNormal,
-		setError,
-		showSummary,
-		dialog
-	] {
-		reply->deleteLater();
-		if (state->closed) {
-			return;
-		}
-		const auto code = reply->attribute(
-			QNetworkRequest::HttpStatusCodeAttribute).toInt();
-		const auto body = reply->readAll();
-		if (code == 404) {
-			setNormal(u"Not found on VirusTotal."_q);
-			uploadBtn->show();
-			dialog->adjustSize();
-			return;
-		}
-		if (reply->error() != QNetworkReply::NoError || code != 200) {
-			setError(DescribeHttpError(code, reply, body));
-			return;
-		}
-		const auto attrs = QJsonDocument::fromJson(body)
-			.object()
-			.value(u"data"_q)
-			.toObject()
-			.value(u"attributes"_q)
-			.toObject();
-		const auto summary = ParseReport(
-			attrs.value(u"last_analysis_stats"_q).toObject(),
-			attrs.value(u"last_analysis_results"_q).toObject());
-		showSummary(summary);
-	});
+	}));
 }
 
 } // namespace
@@ -644,111 +561,110 @@ bool SaveApiKey(const QString &apiKey) {
 	return (f.write(bytes) == bytes.size()) && f.commit();
 }
 
-void ShowSettingsDialog(QWidget *parent) {
-	QDialog dialog(parent);
-	dialog.setWindowTitle(u"CloverGram"_q);
-	ApplyMonochromeStyle(dialog, true);
+void ShowSettingsDialog(std::shared_ptr<Ui::Show> show) {
+	if (!show || !show->valid()) {
+		return;
+	}
+	show->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(u"VirusTotal"_q));
+		const auto content = box->verticalLayout();
 
-	auto *layout = new QVBoxLayout(&dialog);
-	layout->setContentsMargins(20, 18, 20, 18);
-	layout->setSpacing(10);
+		const auto keyEdit = content->add(
+			object_ptr<Ui::PasswordInput>(
+				content,
+				st::defaultInputField,
+				rpl::single(u"API key"_q),
+				LoadApiKey()),
+			st::boxRowPadding);
 
-	auto *title = new QLabel(u"VirusTotal"_q, &dialog);
-	title->setObjectName(QString::fromLatin1("vtTitle"));
-	layout->addWidget(title);
+		Ui::AddSkip(content);
 
-	auto *keyEdit = new QLineEdit(&dialog);
-	keyEdit->setEchoMode(QLineEdit::Password);
-	keyEdit->setPlaceholderText(u"API key"_q);
-	keyEdit->setText(LoadApiKey());
-	layout->addWidget(keyEdit);
+		const auto showKeyToggle = Settings::AddButtonWithIcon(
+			content,
+			rpl::single(u"Show key"_q),
+			st::settingsButtonNoIcon
+		)->toggleOn(rpl::single(false));
+		showKeyToggle->toggledChanges(
+		) | rpl::on_next([=](bool shown) {
+			keyEdit->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
+		}, showKeyToggle->lifetime());
 
-	auto *showCheck = new QCheckBox(u"Show key"_q, &dialog);
-	layout->addWidget(showCheck);
-	QObject::connect(showCheck, &QCheckBox::toggled, &dialog, [keyEdit](bool on) {
-		keyEdit->setEchoMode(on ? QLineEdit::Normal : QLineEdit::Password);
-	});
+		const auto scanFileBtn = Settings::AddButtonWithIcon(
+			content,
+			rpl::single(u"Scan file..."_q),
+			st::settingsButtonNoIcon);
 
-	auto *scanFileBtn = new QPushButton(u"Scan file..."_q, &dialog);
-	layout->addWidget(scanFileBtn);
-
-	auto *errLabel = new QLabel(&dialog);
-	errLabel->setObjectName(QString::fromLatin1("vtErr"));
-	errLabel->hide();
-	layout->addWidget(errLabel);
-
-	auto *btnRow = new QHBoxLayout();
-	btnRow->setSpacing(8);
-	auto *clearBtn = new QPushButton(u"Clear"_q, &dialog);
-	auto *saveBtn = new QPushButton(u"Save"_q, &dialog);
-	auto *closeBtn = new QPushButton(u"Close"_q, &dialog);
-	btnRow->addWidget(clearBtn);
-	btnRow->addStretch();
-	btnRow->addWidget(saveBtn);
-	btnRow->addWidget(closeBtn);
-	layout->addLayout(btnRow);
-
-	QObject::connect(clearBtn, &QPushButton::clicked, &dialog, [&] {
-		keyEdit->clear();
-		if (!SaveApiKey(QString())) {
-			errLabel->setText(u"Failed to clear key."_q);
-			errLabel->show();
-			return;
-		}
+		const auto errLabel = content->add(
+			object_ptr<Ui::FlatLabel>(content, QString(), st::boxLabel),
+			st::boxRowPadding);
+		errLabel->setTextColorOverride(QColor(0xff, 0x6b, 0x6b));
 		errLabel->hide();
-	});
 
-	QObject::connect(saveBtn, &QPushButton::clicked, &dialog, [&] {
-		if (!SaveApiKey(keyEdit->text())) {
-			errLabel->setText(u"Failed to save key."_q);
-			errLabel->show();
-			return;
-		}
-		dialog.accept();
-	});
+		scanFileBtn->setClickedCallback([=] {
+			const auto trimmed = keyEdit->getLastText().trimmed();
+			if (trimmed.isEmpty()) {
+				errLabel->setText(u"Enter API key first."_q);
+				errLabel->show();
+				return;
+			}
+			if (!SaveApiKey(trimmed)) {
+				errLabel->setText(u"Failed to save key."_q);
+				errLabel->show();
+				return;
+			}
+			const auto picked = QFileDialog::getOpenFileName(
+				box.get(),
+				u"Select file to scan"_q);
+			if (picked.isEmpty()) {
+				return;
+			}
+			box->closeBox();
+			ScanLocalFile(show, picked, QFileInfo(picked).fileName());
+		});
 
-	QObject::connect(closeBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
+		Ui::AddSkip(content);
 
-	QObject::connect(scanFileBtn, &QPushButton::clicked, &dialog, [&] {
-		const auto trimmed = keyEdit->text().trimmed();
-		if (trimmed.isEmpty()) {
-			errLabel->setText(u"Enter API key first."_q);
-			errLabel->show();
-			return;
-		}
-		if (!SaveApiKey(trimmed)) {
-			errLabel->setText(u"Failed to save key."_q);
-			errLabel->show();
-			return;
-		}
-		const auto picked = QFileDialog::getOpenFileName(
-			&dialog,
-			u"Select file to scan"_q);
-		if (picked.isEmpty()) {
-			return;
-		}
-		dialog.accept();
-		ScanLocalFile(picked, QFileInfo(picked).fileName(), parent);
-	});
-
-	keyEdit->setFocus();
-	dialog.exec();
+		box->setFocusCallback([=] { keyEdit->setFocusFast(); });
+		box->addLeftButton(rpl::single(u"Clear"_q), [=] {
+			keyEdit->clear();
+			if (!SaveApiKey(QString())) {
+				errLabel->setText(u"Failed to clear key."_q);
+				errLabel->show();
+				return;
+			}
+			errLabel->hide();
+		});
+		box->addButton(rpl::single(u"Save"_q), [=] {
+			if (!SaveApiKey(keyEdit->getLastText())) {
+				errLabel->setText(u"Failed to save key."_q);
+				errLabel->show();
+				return;
+			}
+			box->closeBox();
+		});
+		box->addButton(rpl::single(u"Close"_q), [=] {
+			box->closeBox();
+		});
+	}));
 }
 
 void ScanLocalFile(
+		std::shared_ptr<Ui::Show> show,
 		const QString &filePath,
-		const QString &displayName,
-		QWidget *parent) {
+		const QString &displayName) {
+	if (!show || !show->valid()) {
+		return;
+	}
 	if (!HasApiKey()) {
-		ShowSettingsDialog(parent);
+		ShowSettingsDialog(show);
 		return;
 	}
 	qint64 size = -1;
 	const auto sha256 = ComputeFileSha256(filePath, size);
 	if (sha256.isEmpty() || size < 0) {
 		ShowNotDownloadedDialog(
-			displayName.isEmpty() ? QFileInfo(filePath).fileName() : displayName,
-			parent);
+			show,
+			displayName.isEmpty() ? QFileInfo(filePath).fileName() : displayName);
 		return;
 	}
 	ScanPayload payload;
@@ -756,19 +672,22 @@ void ScanLocalFile(
 	payload.displayName = displayName;
 	payload.sha256 = sha256;
 	payload.size = size;
-	StartScanDialog(std::move(payload), parent);
+	StartScanBox(show, std::move(payload));
 }
 
 void ScanBytes(
+		std::shared_ptr<Ui::Show> show,
 		const QByteArray &data,
-		const QString &displayName,
-		QWidget *parent) {
+		const QString &displayName) {
+	if (!show || !show->valid()) {
+		return;
+	}
 	if (!HasApiKey()) {
-		ShowSettingsDialog(parent);
+		ShowSettingsDialog(show);
 		return;
 	}
 	if (data.isEmpty()) {
-		ShowNotDownloadedDialog(displayName, parent);
+		ShowNotDownloadedDialog(show, displayName);
 		return;
 	}
 	ScanPayload payload;
@@ -776,38 +695,31 @@ void ScanBytes(
 	payload.displayName = displayName;
 	payload.sha256 = ComputeBytesSha256(data);
 	payload.size = data.size();
-	StartScanDialog(std::move(payload), parent);
+	StartScanBox(show, std::move(payload));
 }
 
-void ShowNotDownloadedDialog(const QString &displayName, QWidget *parent) {
-	QDialog dialog(parent);
-	dialog.setWindowTitle(u"CloverGram"_q);
-	ApplyMonochromeStyle(dialog, true);
-
-	auto *layout = new QVBoxLayout(&dialog);
-	layout->setContentsMargins(20, 18, 20, 18);
-	layout->setSpacing(10);
-
-	auto *title = new QLabel(u"VirusTotal"_q, &dialog);
-	title->setObjectName(QString::fromLatin1("vtTitle"));
-	layout->addWidget(title);
-
-	auto *msg = new QLabel(
-		displayName.isEmpty()
-			? u"Download the file first."_q
-			: u"Download \"%1\" first."_q.arg(displayName),
-		&dialog);
-	msg->setWordWrap(true);
-	layout->addWidget(msg);
-
-	auto *btnRow = new QHBoxLayout();
-	auto *closeBtn = new QPushButton(u"Close"_q, &dialog);
-	btnRow->addStretch();
-	btnRow->addWidget(closeBtn);
-	layout->addLayout(btnRow);
-
-	QObject::connect(closeBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
-	dialog.exec();
+void ShowNotDownloadedDialog(
+		std::shared_ptr<Ui::Show> show,
+		const QString &displayName) {
+	if (!show || !show->valid()) {
+		return;
+	}
+	show->show(Box([=](not_null<Ui::GenericBox*> box) {
+		box->setTitle(rpl::single(u"VirusTotal"_q));
+		const auto content = box->verticalLayout();
+		content->add(
+			object_ptr<Ui::FlatLabel>(
+				content,
+				displayName.isEmpty()
+					? u"Download the file first."_q
+					: u"Download \"%1\" first."_q.arg(displayName),
+				st::boxLabel),
+			st::boxRowPadding);
+		Ui::AddSkip(content);
+		box->addButton(rpl::single(u"Close"_q), [=] {
+			box->closeBox();
+		});
+	}));
 }
 
 } // namespace HoursGram::VirusTotal
