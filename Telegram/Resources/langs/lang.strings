@@ -9482,8 +9482,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // HorusGram keys generated
 
-"ayu_AyuPreferences" = "HorusGram Preferences";
-"hoursgram_Preferences" = "HorusGram Preferences";
+"ayu_AyuPreferences" = "CloverGram Preferences";
+"hoursgram_Preferences" = "CloverGram Preferences";
 "hoursgram_PlayerTitle" = "Now playing";
 "hoursgram_PlayerIdle" = "Nothing is playing";
 "hoursgram_PlayerUnknownArtist" = "Unknown artist";
@@ -9527,10 +9527,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "hoursgram_ColorSubtitle" = "Secondary text";
 "hoursgram_ColorReset" = "Reset colors";
 "hoursgram_ColorResetDone" = "Colors reset.";
-"hoursgram_ColorNeedsTheme" = "Turn the HorusGram theme on first.";
+"hoursgram_ColorNeedsTheme" = "Turn the CloverGram theme on first.";
 "hoursgram_CustomizationFonts" = "Fonts";
 "hoursgram_FontInterface" = "Interface font";
-"hoursgram_CustomizationFontsAbout" = "The interface font is picked up when the app starts, so HorusGram restarts after you change it. The monospace font applies right away.";
+"hoursgram_CustomizationFontsAbout" = "The interface font is picked up when the app starts, so CloverGram restarts after you change it. The monospace font applies right away.";
 "hoursgram_CustomizationBackground" = "Chat background";
 "hoursgram_BackgroundFromFile" = "Load a background from the computer";
 "hoursgram_BackgroundFromGallery" = "Choose from the Telegram gallery";
@@ -9595,7 +9595,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_ExportDatabaseButton" = "Export Database";
 "ayu_ImportDatabaseButton" = "Import Database";
 "ayu_QoLTogglesHeader" = "Useful features";
-"ayu_KeepAliveService" = "HorusGram Push Service";
+"ayu_KeepAliveService" = "CloverGram Push Service";
 "ayu_KeepAliveServiceNote" = "We recommend migrating to **FCM** version.";
 "ayu_DisableAds" = "Disable Ads";
 "ayu_DisableStories" = "Disable Stories";
@@ -9633,7 +9633,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_CrashReporting" = "Crash Reporting";
 "ayu_CrashReportingDescription" = "When this option is enabled, you'll be prompted to send a report after the app crashes. You can decide whether to send it or not.";
 "ayu_ResetSettings" = "Reset Settings";
-"ayu_ResetSettingsConfirmation" = "Are you sure you want to reset **all** HorusGram preferences to their defaults?";
+"ayu_ResetSettingsConfirmation" = "Are you sure you want to reset **all** CloverGram preferences to their defaults?";
 "ayu_DisableColorfulCover" = "Disable adaptive color";
 "ayu_EnableColorfulCover" = "Enable adaptive color";
 "ayu_CustomizationHeader" = "Customization";
@@ -9692,14 +9692,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_SettingsBiggerWindow" = "Bigger Window";
 "ayu_SettingsIncreaseWebviewHeight" = "Increase Content Height";
 "ayu_SettingsIncreaseWebviewWidth" = "Increase Content Width";
-"ayu_ExportDataTitle" = "Export HorusGram Database?";
+"ayu_ExportDataTitle" = "Export CloverGram Database?";
 "ayu_ExportDataDescription" = "It will be exported to the public folder under Saved Attachments.";
 "ayu_ExportDataConfirm" = "Yes, export";
 "ayu_ExportDataCancel" = "No, close window";
 "ayu_ExportDataSuccess" = "Database exported successfully.";
 "ayu_ExportDataFailure" = "Failed to export database.";
 "ayu_ImportDataNotFound" = "No database to import.";
-"ayu_ImportDataTitle" = "Import HorusGram Database?";
+"ayu_ImportDataTitle" = "Import CloverGram Database?";
 "ayu_ImportDataDescription" = "It will replace the current database.";
 "ayu_ImportDataConfirm" = "Yes, replace existing";
 "ayu_ImportDataCancel" = "No, close window";
@@ -9766,7 +9766,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_FiltersClearPopupAltActionText" = "Clear unknown";
 "ayu_AppIconHeader" = "App Icon";
 "ayu_IconDefault" = "Default";
-"ayu_IconAlternative" = "HorusGram Alt";
+"ayu_IconAlternative" = "CloverGram Alt";
 "ayu_IconDiscord" = "Discord";
 "ayu_IconSpotify" = "Spotify";
 "ayu_IconExtera" = "Alternative";
@@ -9776,8 +9776,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_IconAyuTyan" = "Anime portrait";
 "ayu_WALMode" = "Enable WAL mode";
 "ayu_PushNotificationCount" = "FCM notifications received";
-"ayu_AyuAttachments" = "HorusGram Attachments Folder";
-"ayu_AyuDatabase" = "HorusGram Messages Database";
+"ayu_AyuAttachments" = "CloverGram Attachments Folder";
+"ayu_AyuDatabase" = "CloverGram Messages Database";
 "ayu_TelegramCacheDatabase" = "Telegram Messages Database";
 "ayu_ConfirmationsTitle" = "Send Confirmations";
 "ayu_StickerConfirmation" = "Stickers";
@@ -9852,9 +9852,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_SuggestGhostModeStoryText" = "Do you want to enable **Ghost Mode** before viewing the story?";
 "ayu_SuggestGhostModeStoryActionTextYes" = "Yes";
 "ayu_SuggestGhostModeStoryActionTextNo" = "No";
-"ayu_FirstLaunchAlert" = "HorusGram is an unofficial Telegram client. You assume **full responsibility** for using this application with your account.";
+"ayu_FirstLaunchAlert" = "CloverGram is an unofficial Telegram client. You assume **full responsibility** for using this application with your account.";
 "ayu_LocalPremiumAlert" = "With local Telegram Premium, you won't get increased limits or be able to send animated emojis. Other users won't see your premium emoji and quote color.";
-"ayu_ExteraChatsAlert" = "HorusGram is an unofficial Telegram client maintained by the HorusGram project.";
+"ayu_ExteraChatsAlert" = "CloverGram is an unofficial Telegram client maintained by the CloverGram project.";
 "ayu_HideNextViewsDescriptionAyu" = "Hide my views forever, until Ghost Mode is disabled.";
 "ayu_EnableGhostModeStories" = "Enable Ghost Mode";
 "ayu_GhostModeIsActive" = "Ghost Mode is Active";
@@ -9926,7 +9926,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_PluginVersion" = "Version";
 "ayu_PluginNoDescription" = "No description provided.";
 "ayu_PluginNoAuthor" = "Unknown Author";
-"ayu_PluginsNotAvailable" = "Plugins are not supported by HorusGram Desktop yet.";
+"ayu_PluginsNotAvailable" = "Plugins are not supported by CloverGram Desktop yet.";
 "ayu_SessionTerminated" = "Session **{item}** was terminated. You may still browse cached messages.";
 "ayu_InvalidConnectionLayerNote" = "You should re-login due to an error during the update.";
 "ayu_LocalPremiumNotice" = "You're using **local** Telegram Premium.\nIt **won't** give you any benefits.\n**Enjoy the star near your nickname!**";

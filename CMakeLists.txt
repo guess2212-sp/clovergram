@@ -19,8 +19,8 @@ endif()
 project(Telegram
     LANGUAGES C CXX
     VERSION ${desktop_app_version_cmake}
-    DESCRIPTION "HoursGram Desktop"
-    HOMEPAGE_URL "https://github.com/plshours/HorusGram-Desktop"
+    DESCRIPTION "CloverGram Desktop"
+    HOMEPAGE_URL "https://github.com/guess2212-sp/clovergram"
 )
 
 if (APPLE)

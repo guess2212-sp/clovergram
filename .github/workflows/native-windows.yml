@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build HorusGram (x64)
+    name: Build CloverGram (x64)
     runs-on: windows-2022
     timeout-minutes: 360
     env:
@@ -38,7 +38,7 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Apply HorusGram rounded buttons
+      - name: Apply CloverGram rounded buttons
         shell: pwsh
         run: .github/scripts/patch_lib_ui.ps1
 

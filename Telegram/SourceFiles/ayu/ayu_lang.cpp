@@ -211,6 +211,10 @@ void AyuLanguage::applyLanguageJson(QJsonDocument doc) {
 		val = val.replace(qsl("AyuGram"), qsl("CloverGram"));
 		val = val.replace(qsl("HorusGram"), qsl("CloverGram"));
 		val = val.replace(qsl("HoursGram"), qsl("CloverGram"));
+		val = val.replace(qsl("Horusgram"), qsl("CloverGram"));
+		val = val.replace(qsl("Hoursgram"), qsl("CloverGram"));
+		val = val.replace(QString::fromUtf8("ХорусГрам"), qsl("CloverGram"));
+		val = val.replace(QString::fromUtf8("АюГрам"), qsl("CloverGram"));
 
 		Lang::GetInstance().resetValue(key.toUtf8());
 		Lang::GetInstance().applyValue(key.toUtf8(), val.toUtf8());
