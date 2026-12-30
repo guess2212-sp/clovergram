@@ -99,6 +99,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QWindow>
 
 // HorusGram includes
+#include "ayu/ayu_settings.h"
 #include "ayu/ui/settings/settings_main.h"
 #include "ayu/ui/settings/settings_appearance.h"
 #include "ayu/ui/settings/settings_ayu.h"
@@ -108,6 +109,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/ui/settings/settings_other.h"
 #include "hoursgram/music/music_window.h"
 #include "hoursgram/code/hm_code.h"
+#include "styles/style_ayu_icons.h"
 #include "styles/style_hoursgram_design.h"
 #include "ayu/ui/utils/ayu_profile_values.h"
 #include "ayu/utils/telegram_helpers.h"
@@ -416,6 +418,70 @@ void Cover::refreshQrButtonGeometry(int newWidth) {
 	return { &icon, IconType::Round, &st::hoursgramIconPlate };
 }
 
+[[nodiscard]] rpl::producer<QString> StreamerModeStatusLabel() {
+	return AyuSettings::getInstance().streamerModeValue(
+	) | rpl::map([](bool enabled) {
+		return UsesRussianLabels()
+			? (enabled ? u"Вкл"_q : u"Выкл"_q)
+			: (enabled ? u"On"_q : u"Off"_q);
+	});
+}
+
+void ShowStreamerModeBox(not_null<Window::SessionController*> controller) {
+	controller->uiShow()->show(Box([](not_null<Ui::GenericBox*> box) {
+		box->setTitle(HoursGramLabel(u"Streamer mode"_q, u"Режим стримера"_q));
+		const auto content = box->verticalLayout();
+
+		const auto enabledToggle = AddButtonWithIcon(
+			content,
+			HoursGramLabel(u"Enable Streamer Mode"_q, u"Включить режим стримера"_q),
+			st::settingsButton,
+			{ &st::ayuStreamerModeMenuIcon }
+		)->toggleOn(AyuSettings::getInstance().streamerModeValue());
+		enabledToggle->toggledChanges(
+		) | rpl::on_next([](bool enabled) {
+			AyuSettings::getInstance().setStreamerMode(enabled);
+		}, enabledToggle->lifetime());
+
+		const auto drawerToggle = AddButtonWithIcon(
+			content,
+			HoursGramLabel(
+				u"Show toggle in side menu"_q,
+				u"Показывать в боковом меню"_q),
+			st::settingsButtonNoIcon
+		)->toggleOn(AyuSettings::getInstance().showStreamerToggleInDrawerValue());
+		drawerToggle->toggledChanges(
+		) | rpl::on_next([](bool enabled) {
+			AyuSettings::getInstance().setShowStreamerToggleInDrawer(enabled);
+		}, drawerToggle->lifetime());
+
+		const auto trayToggle = AddButtonWithIcon(
+			content,
+			HoursGramLabel(
+				u"Show toggle in tray"_q,
+				u"Показывать в трее"_q),
+			st::settingsButtonNoIcon
+		)->toggleOn(AyuSettings::getInstance().showStreamerToggleInTrayValue());
+		trayToggle->toggledChanges(
+		) | rpl::on_next([](bool enabled) {
+			AyuSettings::getInstance().setShowStreamerToggleInTray(enabled);
+		}, trayToggle->lifetime());
+
+		Ui::AddSkip(content);
+		content->add(
+			object_ptr<Ui::FlatLabel>(
+				content,
+				HoursGramLabel(
+					u"Hides CloverGram windows, popups, media viewer, PiP and notifications from OBS, Discord and screenshots (WDA_EXCLUDEFROMCAPTURE). Side menu visibility applies after restart."_q,
+					u"Скрывает окна CloverGram, всплывающие меню, просмотр медиа, PiP и уведомления от OBS, Discord и скриншотов (WDA_EXCLUDEFROMCAPTURE). Показ в боковом меню применяется после перезапуска."_q),
+				st::boxLabel),
+			st::boxRowPadding);
+		Ui::AddSkip(content);
+
+		box->addButton(tr::lng_close(), [=] { box->closeBox(); });
+	}));
+}
+
 void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 	const auto session = builder.session();
 	const auto controller = builder.controller();
@@ -453,6 +519,18 @@ void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 		.targetSection = AyuGhost::Id(),
 		.icon = HoursGramIcon(st::hoursgramIconGhost),
 		.keywords = { u"ghost"_q, u"ayu"_q },
+	});
+	builder.addButton({
+		.id = u"clovergram/streamer_mode"_q,
+		.title = HoursGramLabel(u"Streamer mode"_q, u"Режим стримера"_q),
+		.icon = HoursGramIcon(st::ayuStreamerModeMenuIcon),
+		.label = StreamerModeStatusLabel(),
+		.onClick = [=] {
+			if (controller) {
+				ShowStreamerModeBox(controller);
+			}
+		},
+		.keywords = { u"streamer"_q, u"capture"_q, u"obs"_q, u"privacy"_q },
 	});
 
 	addGroup(u"Chats and look"_q, u"Чаты и оформление"_q);
@@ -572,10 +650,22 @@ void BuildSectionButtons(SectionBuilder &builder) {
 	const auto showOther = builder.showOther();
 
 	builder.addSectionButton({
-		.title = tr::ayu_AyuPreferences(),
+		.title = HoursGramLabel(u"CloverGram Preferences"_q, u"Настройки CloverGram"_q),
 		.targetSection = AyuMain::Id(),
 		.icon = { &st::menuIconPremium },
-		.keywords = { u"ayu"_q },
+		.keywords = { u"ayu"_q, u"clovergram"_q },
+	});
+	builder.addButton({
+		.id = u"clovergram/streamer_mode"_q,
+		.title = HoursGramLabel(u"Streamer mode"_q, u"Режим стримера"_q),
+		.icon = { &st::ayuStreamerModeMenuIcon },
+		.label = StreamerModeStatusLabel(),
+		.onClick = [=] {
+			if (controller) {
+				ShowStreamerModeBox(controller);
+			}
+		},
+		.keywords = { u"streamer"_q, u"capture"_q, u"obs"_q, u"privacy"_q },
 	});
 	builder.addSkip();
 	builder.addDivider();

@@ -126,9 +126,8 @@ constexpr auto kPlayStatusLimit = 12;
 
 [[nodiscard]] rpl::producer<TextWithEntities> SetStatusLabel(
 		not_null<Main::Session*> session) {
-	return tr::hoursgram_Preferences() | rpl::map([](const QString& text) {
-		return tr::link(text);
-	});
+	return rpl::single(tr::link(
+		HoursGram::Music::Tr("CloverGram Preferences", "Настройки CloverGram")));
 }
 
 } // namespace

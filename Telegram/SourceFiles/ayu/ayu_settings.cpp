@@ -385,12 +385,14 @@ AyuSettings &AyuSettings::getInstance() {
 }
 
 void AyuSettings::load() {
+	auto &settings = getInstance();
 	std::ifstream file(getSettingsPath());
 	if (!file.good()) {
+		settings._showStreamerToggleInDrawer = true;
 		return;
 	}
 
-	auto &settings = getInstance();
+	auto migratedStreamerDrawer = false;
 
 	try {
 		json p;
@@ -415,9 +417,16 @@ void AyuSettings::load() {
 			LOG(("HorusGramSettings: migrated ghost mode settings to per-account format"));
 		}
 
+		if (!p.contains("cloverStreamerDrawerMigrated")) {
+			p["showStreamerToggleInDrawer"] = true;
+			p["cloverStreamerDrawerMigrated"] = true;
+			migratedStreamerDrawer = true;
+		}
+
 		try {
 			from_json(p, settings);
 		} catch (...) {
+			migratedStreamerDrawer = false;
 			LOG(("HorusGramSettings: failed to parse settings file"));
 		}
 	} catch (...) {
@@ -434,11 +443,15 @@ void AyuSettings::load() {
 	}
 
 	settings.validate();
+	if (migratedStreamerDrawer) {
+		save();
+	}
 }
 
 void AyuSettings::save() {
 	auto &settings = getInstance();
 	json p = settings;
+	p["cloverStreamerDrawerMigrated"] = true;
 
 	std::ofstream file;
 	file.open(getSettingsPath());

@@ -209,6 +209,8 @@ void AyuLanguage::applyLanguageJson(QJsonDocument doc) {
 		// translation still carries their name. This is our client, so the
 		// name is ours in every language without having to fork the pack.
 		val = val.replace(qsl("AyuGram"), qsl("CloverGram"));
+		val = val.replace(qsl("HorusGram"), qsl("CloverGram"));
+		val = val.replace(qsl("HoursGram"), qsl("CloverGram"));
 
 		Lang::GetInstance().resetValue(key.toUtf8());
 		Lang::GetInstance().applyValue(key.toUtf8(), val.toUtf8());
