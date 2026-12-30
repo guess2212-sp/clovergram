@@ -67,6 +67,7 @@ else()
     set(clover_filters_sources
         "${clover_filters_manifest}"
         "${clover_filters_include}/clover_filters.h"
+        "${clover_filters_root}/src/argon2id.rs"
         "${clover_filters_root}/src/lib.rs"
         "${clover_filters_root}/src/order.rs"
         "${clover_filters_root}/src/store.rs"

@@ -1,5 +1,6 @@
 //! C ABI bridge for CloverGram's persistent chat folder ordering engine.
 
+pub mod argon2id;
 pub mod order;
 pub mod store;
 pub mod vault;
@@ -31,6 +32,8 @@ pub enum CloverStatus {
     BadFormat = 11,
     AlreadyExists = 12,
     VaultLocked = 13,
+    KeyfileRequired = 14,
+    RateLimited = 15,
 }
 
 fn map_vault_err(err: VaultError) -> CloverStatus {
@@ -42,6 +45,8 @@ fn map_vault_err(err: VaultError) -> CloverStatus {
         VaultError::WrongCode => CloverStatus::WrongCode,
         VaultError::BadFormat => CloverStatus::BadFormat,
         VaultError::InvalidArg => CloverStatus::InvalidArg,
+        VaultError::KeyfileRequired => CloverStatus::KeyfileRequired,
+        VaultError::RateLimited => CloverStatus::RateLimited,
         VaultError::Io(_) => CloverStatus::IoError,
     }
 }
@@ -426,6 +431,132 @@ pub extern "C" fn clover_vault_lock() -> CloverStatus {
     guard_ffi(|| {
         vault::lock_vault();
         CloverStatus::Ok
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn clover_vault_version() -> u32 {
+    catch_unwind(vault::vault_version).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn clover_vault_requires_keyfile() -> i32 {
+    match catch_unwind(|| if vault::requires_keyfile() { 1 } else { 0 }) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn clover_vault_lockout_remaining_secs() -> u32 {
+    catch_unwind(vault::lockout_remaining_secs).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn clover_vault_generate_keyfile(
+    out_buf: *mut u8,
+    out_cap: usize,
+) -> CloverStatus {
+    guard_ffi(|| {
+        if out_buf.is_null() {
+            return CloverStatus::NullArg;
+        }
+        if out_cap == 0 || out_cap > isize::MAX as usize {
+            return CloverStatus::InvalidArg;
+        }
+        let dst = slice::from_raw_parts_mut(out_buf, out_cap);
+        match vault::fill_random_bytes(dst) {
+            Ok(()) => CloverStatus::Ok,
+            Err(err) => map_vault_err(err),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn clover_vault_unlock_v2(
+    code: *const u8,
+    code_len: usize,
+    keyfile: *const u8,
+    keyfile_len: usize,
+) -> CloverStatus {
+    guard_ffi(|| {
+        let code_bytes = match read_u8_slice(code, code_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        let kf_bytes = match read_u8_slice(keyfile, keyfile_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        match vault::unlock_vault_v2(code_bytes, kf_bytes) {
+            Ok(()) => CloverStatus::Ok,
+            Err(err) => map_vault_err(err),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn clover_vault_create_v2(
+    code: *const u8,
+    code_len: usize,
+    keyfile: *const u8,
+    keyfile_len: usize,
+    remember_local: i32,
+    out_migrated: *mut usize,
+) -> CloverStatus {
+    guard_ffi(|| {
+        let code_bytes = match read_u8_slice(code, code_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        let kf_bytes = match read_u8_slice(keyfile, keyfile_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        match vault::create_vault_v2(code_bytes, kf_bytes, remember_local != 0) {
+            Ok(n) => {
+                if !out_migrated.is_null() {
+                    *out_migrated = n;
+                }
+                CloverStatus::Ok
+            }
+            Err(err) => map_vault_err(err),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn clover_vault_change_code_v2(
+    old_code: *const u8,
+    old_len: usize,
+    old_kf: *const u8,
+    old_kf_len: usize,
+    new_code: *const u8,
+    new_len: usize,
+    new_kf: *const u8,
+    new_kf_len: usize,
+) -> CloverStatus {
+    guard_ffi(|| {
+        let old_c = match read_u8_slice(old_code, old_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        let old_k = match read_u8_slice(old_kf, old_kf_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        let new_c = match read_u8_slice(new_code, new_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        let new_k = match read_u8_slice(new_kf, new_kf_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        match vault::change_code_v2(old_c, old_k, new_c, new_k) {
+            Ok(()) => CloverStatus::Ok,
+            Err(err) => map_vault_err(err),
+        }
     })
 }
 

@@ -1,6 +1,9 @@
-//! Pure-Rust encrypted `tdata` vault (`CLV1`):
-//! - FIPS 180-4 SHA-256, RFC 2104 HMAC-SHA256, RFC 2898 PBKDF2-HMAC-SHA256
+//! Pure-Rust encrypted `tdata` vault (`CLV2` / legacy `CLV1`):
+//! - `CLV2`: RFC 9106 Argon2id (64 MiB, t=4, p=1) + domain-separated AAD
+//! - `CLV1`: legacy PBKDF2-HMAC-SHA256 (auto-upgrades to `CLV2` on unlock)
 //! - RFC 8439 ChaCha20-Poly1305 AEAD
+//! - Optional 2nd-factor keyfile (path never stored in metadata)
+//! - Persistent on-disk exponential brute-force lockout
 //! - OS CSPRNG (`BCryptGenRandom` on Windows, `/dev/urandom` on Unix)
 //! - Optional local Windows DPAPI auto-unlock bound to MachineGuid
 //! - Atomic JSON metadata (`tdata/clover_vault.json`) and safe `TDF$` -> `CLV!` migration
@@ -10,9 +13,13 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{compiler_fence, Ordering};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::argon2id;
 
 pub const VAULT_FILE_NAME: &str = "clover_vault.json";
-pub const VAULT_SCHEMA_VERSION: u32 = 1;
+pub const VAULT_SCHEMA_VERSION_V1: u32 = 1;
+pub const VAULT_SCHEMA_VERSION_V2: u32 = 2;
 pub const DEFAULT_KDF_ITERS: u32 = 200_000;
 pub const TDF_MAGIC: &[u8; 4] = b"TDF$";
 pub const CLV_MAGIC: &[u8; 4] = b"CLV!";
@@ -33,6 +40,8 @@ pub enum VaultError {
     WrongCode,
     BadFormat,
     InvalidArg,
+    KeyfileRequired,
+    RateLimited,
     Io(io::Error),
 }
 
@@ -46,11 +55,16 @@ impl From<io::Error> for VaultError {
 struct VaultMeta {
     version: u32,
     kdf_iters: u32,
+    mem_kib: u32,
+    lanes: u32,
     salt: [u8; SALT_LEN],
     key_nonce: [u8; NONCE_LEN],
     wrapped_key: [u8; KEY_LEN + TAG_LEN],
     dpapi_blob: Option<Vec<u8>>,
     always_ask: bool,
+    require_keyfile: bool,
+    failed_attempts: u32,
+    lockout_until: u64,
 }
 
 #[derive(Default)]
@@ -915,7 +929,71 @@ fn clv_aad(version: i32) -> [u8; 8] {
     aad
 }
 
-const WRAP_AAD: &[u8] = b"CLV1-MASTER-KEY-WRAP";
+const WRAP_AAD_V1: &[u8] = b"CLV1-MASTER-KEY-WRAP";
+
+fn unix_now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn cooldown_secs_for_attempts(attempts: u32) -> u64 {
+    match attempts {
+        0..=3 => 0,
+        4 => 5,
+        5 => 15,
+        6 => 60,
+        7 => 300,
+        _ => 900,
+    }
+}
+
+fn wrap_aad(meta: &VaultMeta) -> Vec<u8> {
+    if meta.version == VAULT_SCHEMA_VERSION_V1 {
+        return WRAP_AAD_V1.to_vec();
+    }
+    format!(
+        "CLV2-MASTER-KEY-WRAP:m={}:t={}:p={}:kf={}",
+        meta.mem_kib,
+        meta.kdf_iters,
+        meta.lanes,
+        u8::from(meta.require_keyfile)
+    )
+    .into_bytes()
+}
+
+fn combine_secret(code: &[u8], keyfile: &[u8]) -> Vec<u8> {
+    if keyfile.is_empty() {
+        return code.to_vec();
+    }
+    let mut h = Sha256::new();
+    h.update(b"CLV2-KEYFILE-MIX:");
+    h.update(&(code.len() as u32).to_le_bytes());
+    h.update(code);
+    h.update(&(keyfile.len() as u32).to_le_bytes());
+    h.update(keyfile);
+    h.finalize().to_vec()
+}
+
+fn derive_kek(meta: &VaultMeta, code: &[u8], keyfile: &[u8]) -> Result<[u8; KEY_LEN], VaultError> {
+    if meta.require_keyfile && keyfile.is_empty() {
+        return Err(VaultError::KeyfileRequired);
+    }
+    let mut secret = combine_secret(code, keyfile);
+    let res = if meta.version == VAULT_SCHEMA_VERSION_V1 {
+        Ok(pbkdf2_hmac_sha256(&secret, &meta.salt, meta.kdf_iters))
+    } else {
+        argon2id::derive_key_32(&secret, &meta.salt, meta.mem_kib, meta.kdf_iters, meta.lanes)
+            .ok_or(VaultError::BadFormat)
+    };
+    zeroize(&mut secret);
+    res
+}
+
+pub fn fill_random_bytes(out: &mut [u8]) -> Result<(), VaultError> {
+    random_bytes(out)
+}
 
 pub fn seal_tdf_payload(version: i32, plain: &[u8]) -> Result<Vec<u8>, VaultError> {
     let mut key = get_master_key()?;
@@ -970,6 +1048,11 @@ fn serialize_meta(meta: &VaultMeta) -> String {
     let mut out = String::new();
     out.push_str("{\n");
     out.push_str(&format!("  \"version\": {},\n", meta.version));
+    if meta.version == VAULT_SCHEMA_VERSION_V2 {
+        out.push_str("  \"kdf\": \"argon2id\",\n");
+        out.push_str(&format!("  \"mem_kib\": {},\n", meta.mem_kib));
+        out.push_str(&format!("  \"lanes\": {},\n", meta.lanes));
+    }
     out.push_str(&format!("  \"kdf_iters\": {},\n", meta.kdf_iters));
     out.push_str(&format!("  \"salt\": {},\n", json_escape_str(&hex_encode(&meta.salt))));
     out.push_str(&format!("  \"key_nonce\": {},\n", json_escape_str(&hex_encode(&meta.key_nonce))));
@@ -977,6 +1060,12 @@ fn serialize_meta(meta: &VaultMeta) -> String {
     if let Some(blob) = &meta.dpapi_blob {
         out.push_str(&format!("  \"dpapi_blob\": {},\n", json_escape_str(&hex_encode(blob))));
     }
+    out.push_str(&format!(
+        "  \"require_keyfile\": {},\n",
+        if meta.require_keyfile { "true" } else { "false" }
+    ));
+    out.push_str(&format!("  \"failed_attempts\": {},\n", meta.failed_attempts));
+    out.push_str(&format!("  \"lockout_until\": {},\n", meta.lockout_until));
     out.push_str(&format!(
         "  \"always_ask\": {}\n",
         if meta.always_ask { "true" } else { "false" }
@@ -1055,6 +1144,21 @@ impl<'a> JsonParser<'a> {
             .ok_or(VaultError::BadFormat)
     }
 
+    fn parse_u64(&mut self) -> Result<u64, VaultError> {
+        self.skip_ws();
+        let start = self.pos;
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+            self.pos += 1;
+        }
+        if start == self.pos {
+            return Err(VaultError::BadFormat);
+        }
+        std::str::from_utf8(&self.bytes[start..self.pos])
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .ok_or(VaultError::BadFormat)
+    }
+
     fn parse_bool(&mut self) -> Result<bool, VaultError> {
         self.skip_ws();
         if self.bytes[self.pos..].starts_with(b"true") {
@@ -1098,11 +1202,17 @@ fn parse_meta(content: &str) -> Result<VaultMeta, VaultError> {
     p.expect(b'{')?;
     let mut version = None;
     let mut kdf_iters = None;
+    let mut mem_kib = 0u32;
+    let mut lanes = 0u32;
+    let mut kdf_name: Option<String> = None;
     let mut salt = None;
     let mut key_nonce = None;
     let mut wrapped_key = None;
     let mut dpapi_blob = None;
     let mut always_ask = true;
+    let mut require_keyfile = false;
+    let mut failed_attempts = 0u32;
+    let mut lockout_until = 0u64;
 
     loop {
         match p.peek() {
@@ -1116,6 +1226,9 @@ fn parse_meta(content: &str) -> Result<VaultMeta, VaultError> {
         p.expect(b':')?;
         match key.as_str() {
             "version" => version = Some(p.parse_u32()?),
+            "kdf" => kdf_name = Some(p.parse_string()?),
+            "mem_kib" => mem_kib = p.parse_u32()?,
+            "lanes" => lanes = p.parse_u32()?,
             "kdf_iters" => kdf_iters = Some(p.parse_u32()?),
             "salt" => {
                 let bytes = hex_decode(&p.parse_string()?)?;
@@ -1137,6 +1250,9 @@ fn parse_meta(content: &str) -> Result<VaultMeta, VaultError> {
                 dpapi_blob = Some(hex_decode(&p.parse_string()?)?);
             }
             "always_ask" => always_ask = p.parse_bool()?,
+            "require_keyfile" => require_keyfile = p.parse_bool()?,
+            "failed_attempts" => failed_attempts = p.parse_u32()?,
+            "lockout_until" => lockout_until = p.parse_u64()?,
             _ => p.skip_unknown()?,
         }
         match p.peek() {
@@ -1148,17 +1264,37 @@ fn parse_meta(content: &str) -> Result<VaultMeta, VaultError> {
 
     let version = version.ok_or(VaultError::BadFormat)?;
     let kdf_iters = kdf_iters.ok_or(VaultError::BadFormat)?;
-    if version != VAULT_SCHEMA_VERSION || !(MIN_KDF_ITERS..=MAX_KDF_ITERS).contains(&kdf_iters) {
-        return Err(VaultError::BadFormat);
+    match version {
+        VAULT_SCHEMA_VERSION_V1 => {
+            if !(MIN_KDF_ITERS..=MAX_KDF_ITERS).contains(&kdf_iters) {
+                return Err(VaultError::BadFormat);
+            }
+        }
+        VAULT_SCHEMA_VERSION_V2 => {
+            if kdf_name.as_deref() != Some("argon2id")
+                || !(argon2id::MIN_MEM_KIB..=argon2id::MAX_MEM_KIB).contains(&mem_kib)
+                || !(1..=argon2id::MAX_ITERS).contains(&kdf_iters)
+                || !(1..=argon2id::MAX_LANES).contains(&lanes)
+                || mem_kib < 8 * lanes
+            {
+                return Err(VaultError::BadFormat);
+            }
+        }
+        _ => return Err(VaultError::BadFormat),
     }
     Ok(VaultMeta {
         version,
         kdf_iters,
+        mem_kib,
+        lanes,
         salt: salt.ok_or(VaultError::BadFormat)?,
         key_nonce: key_nonce.ok_or(VaultError::BadFormat)?,
         wrapped_key: wrapped_key.ok_or(VaultError::BadFormat)?,
         dpapi_blob,
         always_ask,
+        require_keyfile,
+        failed_attempts,
+        lockout_until,
     })
 }
 
@@ -1315,6 +1451,35 @@ pub fn migrate_all_tdf_in_dir(dir: &Path) -> Result<usize, VaultError> {
 // High-level vault operations
 // ---------------------------------------------------------------------------
 
+pub fn vault_version() -> u32 {
+    let Ok(dir) = current_storage_dir() else {
+        return 0;
+    };
+    read_meta(&dir).map(|m| m.version).unwrap_or(0)
+}
+
+pub fn requires_keyfile() -> bool {
+    let Ok(dir) = current_storage_dir() else {
+        return false;
+    };
+    read_meta(&dir).map(|m| m.require_keyfile).unwrap_or(false)
+}
+
+pub fn lockout_remaining_secs() -> u32 {
+    let Ok(dir) = current_storage_dir() else {
+        return 0;
+    };
+    let Ok(meta) = read_meta(&dir) else {
+        return 0;
+    };
+    let now = unix_now_secs();
+    if meta.lockout_until > now {
+        (meta.lockout_until - now).min(u32::MAX as u64) as u32
+    } else {
+        0
+    }
+}
+
 pub fn get_remember_local() -> bool {
     let Ok(dir) = current_storage_dir() else {
         return false;
@@ -1328,7 +1493,7 @@ pub fn get_remember_local() -> bool {
 pub fn try_auto_unlock() -> Result<(), VaultError> {
     let dir = current_storage_dir()?;
     let meta = read_meta(&dir)?;
-    if meta.always_ask {
+    if meta.always_ask || meta.require_keyfile {
         return Err(VaultError::Locked);
     }
     let blob = meta.dpapi_blob.ok_or(VaultError::Locked)?;
@@ -1344,7 +1509,14 @@ pub fn try_auto_unlock() -> Result<(), VaultError> {
     Ok(())
 }
 
-pub fn create_vault(code: &[u8], remember_local: bool) -> Result<usize, VaultError> {
+fn create_vault_impl(
+    code: &[u8],
+    keyfile: &[u8],
+    remember_local: bool,
+    mem_kib: u32,
+    iters: u32,
+    lanes: u32,
+) -> Result<usize, VaultError> {
     if code.is_empty() {
         return Err(VaultError::InvalidArg);
     }
@@ -1360,19 +1532,34 @@ pub fn create_vault(code: &[u8], remember_local: bool) -> Result<usize, VaultErr
     random_bytes(&mut salt)?;
     random_bytes(&mut key_nonce)?;
 
-    let mut kek = pbkdf2_hmac_sha256(code, &salt, DEFAULT_KDF_ITERS);
-    let wrapped_vec = aead_encrypt(&kek, &key_nonce, WRAP_AAD, &master_key);
+    let require_keyfile = !keyfile.is_empty();
+    let mut meta = VaultMeta {
+        version: VAULT_SCHEMA_VERSION_V2,
+        kdf_iters: iters,
+        mem_kib,
+        lanes,
+        salt,
+        key_nonce,
+        wrapped_key: [0u8; KEY_LEN + TAG_LEN],
+        dpapi_blob: None,
+        always_ask: true,
+        require_keyfile,
+        failed_attempts: 0,
+        lockout_until: 0,
+    };
+
+    let aad = wrap_aad(&meta);
+    let mut kek = derive_kek(&meta, code, keyfile)?;
+    let wrapped_vec = aead_encrypt(&kek, &key_nonce, &aad, &master_key);
     zeroize(&mut kek);
-    let wrapped_key: [u8; KEY_LEN + TAG_LEN] = wrapped_vec
+    meta.wrapped_key = wrapped_vec
         .try_into()
         .map_err(|_| VaultError::BadFormat)?;
 
-    let dpapi_blob = if remember_local {
-        dpapi::protect(&master_key)
-    } else {
-        None
-    };
-    let always_ask = !(remember_local && dpapi_blob.is_some());
+    if remember_local && !require_keyfile {
+        meta.dpapi_blob = dpapi::protect(&master_key);
+        meta.always_ask = meta.dpapi_blob.is_none();
+    }
 
     // Unlock in memory before migrating so seal/open verification works.
     set_master_key(master_key);
@@ -1384,15 +1571,6 @@ pub fn create_vault(code: &[u8], remember_local: bool) -> Result<usize, VaultErr
         }
     };
 
-    let meta = VaultMeta {
-        version: VAULT_SCHEMA_VERSION,
-        kdf_iters: DEFAULT_KDF_ITERS,
-        salt,
-        key_nonce,
-        wrapped_key,
-        dpapi_blob,
-        always_ask,
-    };
     if let Err(err) = write_meta(&dir, &meta) {
         lock_vault();
         return Err(err);
@@ -1401,38 +1579,116 @@ pub fn create_vault(code: &[u8], remember_local: bool) -> Result<usize, VaultErr
     Ok(migrated)
 }
 
-pub fn unlock_vault(code: &[u8]) -> Result<(), VaultError> {
+pub fn create_vault_v2(
+    code: &[u8],
+    keyfile: &[u8],
+    remember_local: bool,
+) -> Result<usize, VaultError> {
+    create_vault_impl(
+        code,
+        keyfile,
+        remember_local,
+        argon2id::DEFAULT_MEM_KIB,
+        argon2id::DEFAULT_ITERS,
+        argon2id::DEFAULT_LANES,
+    )
+}
+
+pub fn create_vault(code: &[u8], remember_local: bool) -> Result<usize, VaultError> {
+    create_vault_v2(code, &[], remember_local)
+}
+
+fn rewrap_meta_v2(
+    meta: &mut VaultMeta,
+    master_key: &[u8; KEY_LEN],
+    code: &[u8],
+    keyfile: &[u8],
+    mem_kib: u32,
+    iters: u32,
+    lanes: u32,
+) -> Result<(), VaultError> {
+    let mut new_salt = [0u8; SALT_LEN];
+    let mut new_nonce = [0u8; NONCE_LEN];
+    random_bytes(&mut new_salt)?;
+    random_bytes(&mut new_nonce)?;
+
+    let require_keyfile = !keyfile.is_empty();
+    meta.version = VAULT_SCHEMA_VERSION_V2;
+    meta.mem_kib = mem_kib;
+    meta.kdf_iters = iters;
+    meta.lanes = lanes;
+    meta.salt = new_salt;
+    meta.key_nonce = new_nonce;
+    meta.require_keyfile = require_keyfile;
+    meta.failed_attempts = 0;
+    meta.lockout_until = 0;
+
+    let aad = wrap_aad(meta);
+    let mut kek = derive_kek(meta, code, keyfile)?;
+    let wrapped_vec = aead_encrypt(&kek, &new_nonce, &aad, master_key);
+    zeroize(&mut kek);
+    meta.wrapped_key = wrapped_vec
+        .try_into()
+        .map_err(|_| VaultError::BadFormat)?;
+
+    if require_keyfile {
+        meta.dpapi_blob = None;
+        meta.always_ask = true;
+    } else if !meta.always_ask {
+        meta.dpapi_blob = dpapi::protect(master_key);
+        if meta.dpapi_blob.is_none() {
+            meta.always_ask = true;
+        }
+    }
+    Ok(())
+}
+
+pub fn unlock_vault_v2(code: &[u8], keyfile: &[u8]) -> Result<(), VaultError> {
+    unlock_vault_impl(
+        code,
+        keyfile,
+        argon2id::DEFAULT_MEM_KIB,
+        argon2id::DEFAULT_ITERS,
+        argon2id::DEFAULT_LANES,
+    )
+}
+
+fn unlock_vault_impl(
+    code: &[u8],
+    keyfile: &[u8],
+    upgrade_mem_kib: u32,
+    upgrade_iters: u32,
+    upgrade_lanes: u32,
+) -> Result<(), VaultError> {
     if code.is_empty() {
         return Err(VaultError::WrongCode);
     }
     let dir = current_storage_dir()?;
-    let meta = read_meta(&dir)?;
-    let mut kek = pbkdf2_hmac_sha256(code, &meta.salt, meta.kdf_iters);
-    let res = aead_decrypt(&kek, &meta.key_nonce, WRAP_AAD, &meta.wrapped_key);
-    zeroize(&mut kek);
-    let mut key_vec = res?;
-    if key_vec.len() != KEY_LEN {
-        zeroize(&mut key_vec);
-        return Err(VaultError::BadFormat);
-    }
-    let mut key = [0u8; KEY_LEN];
-    key.copy_from_slice(&key_vec);
-    zeroize(&mut key_vec);
-    set_master_key(key);
-    Ok(())
-}
-
-pub fn change_code(old_code: &[u8], new_code: &[u8]) -> Result<(), VaultError> {
-    if new_code.is_empty() {
-        return Err(VaultError::InvalidArg);
-    }
-    let dir = current_storage_dir()?;
     let mut meta = read_meta(&dir)?;
+    let now = unix_now_secs();
+    if meta.lockout_until > now {
+        return Err(VaultError::RateLimited);
+    }
+    if meta.require_keyfile && keyfile.is_empty() {
+        return Err(VaultError::KeyfileRequired);
+    }
 
-    let mut old_kek = pbkdf2_hmac_sha256(old_code, &meta.salt, meta.kdf_iters);
-    let res = aead_decrypt(&old_kek, &meta.key_nonce, WRAP_AAD, &meta.wrapped_key);
-    zeroize(&mut old_kek);
-    let mut key_vec = res?;
+    let aad = wrap_aad(&meta);
+    let mut kek = derive_kek(&meta, code, keyfile)?;
+    let res = aead_decrypt(&kek, &meta.key_nonce, &aad, &meta.wrapped_key);
+    zeroize(&mut kek);
+
+    let mut key_vec = match res {
+        Ok(v) => v,
+        Err(VaultError::WrongCode) => {
+            meta.failed_attempts = meta.failed_attempts.saturating_add(1);
+            let wait = cooldown_secs_for_attempts(meta.failed_attempts);
+            meta.lockout_until = if wait > 0 { now.saturating_add(wait) } else { 0 };
+            let _ = write_meta(&dir, &meta);
+            return Err(VaultError::WrongCode);
+        }
+        Err(err) => return Err(err),
+    };
     if key_vec.len() != KEY_LEN {
         zeroize(&mut key_vec);
         return Err(VaultError::BadFormat);
@@ -1441,28 +1697,120 @@ pub fn change_code(old_code: &[u8], new_code: &[u8]) -> Result<(), VaultError> {
     master_key.copy_from_slice(&key_vec);
     zeroize(&mut key_vec);
 
-    let mut new_salt = [0u8; SALT_LEN];
-    let mut new_nonce = [0u8; NONCE_LEN];
-    random_bytes(&mut new_salt)?;
-    random_bytes(&mut new_nonce)?;
-    let mut new_kek = pbkdf2_hmac_sha256(new_code, &new_salt, DEFAULT_KDF_ITERS);
-    let wrapped_vec = aead_encrypt(&new_kek, &new_nonce, WRAP_AAD, &master_key);
-    zeroize(&mut new_kek);
-    meta.kdf_iters = DEFAULT_KDF_ITERS;
-    meta.salt = new_salt;
-    meta.key_nonce = new_nonce;
-    meta.wrapped_key = wrapped_vec
-        .try_into()
-        .map_err(|_| VaultError::BadFormat)?;
-    if !meta.always_ask {
-        meta.dpapi_blob = dpapi::protect(&master_key);
-        if meta.dpapi_blob.is_none() {
-            meta.always_ask = true;
+    let mut dirty = false;
+    if meta.failed_attempts != 0 || meta.lockout_until != 0 {
+        meta.failed_attempts = 0;
+        meta.lockout_until = 0;
+        dirty = true;
+    }
+    // Seamlessly upgrade legacy CLV1 (PBKDF2) vaults to CLV2 (Argon2id).
+    if meta.version == VAULT_SCHEMA_VERSION_V1 {
+        let mut upgraded = meta.clone();
+        if rewrap_meta_v2(
+            &mut upgraded,
+            &master_key,
+            code,
+            keyfile,
+            upgrade_mem_kib,
+            upgrade_iters,
+            upgrade_lanes,
+        )
+        .is_ok()
+        {
+            meta = upgraded;
+            dirty = true;
         }
+    }
+    if dirty {
+        let _ = write_meta(&dir, &meta);
     }
     set_master_key(master_key);
     zeroize(&mut master_key);
+    Ok(())
+}
+
+pub fn unlock_vault(code: &[u8]) -> Result<(), VaultError> {
+    unlock_vault_v2(code, &[])
+}
+
+pub fn change_code_v2(
+    old_code: &[u8],
+    old_keyfile: &[u8],
+    new_code: &[u8],
+    new_keyfile: &[u8],
+) -> Result<(), VaultError> {
+    change_code_impl(
+        old_code,
+        old_keyfile,
+        new_code,
+        new_keyfile,
+        argon2id::DEFAULT_MEM_KIB,
+        argon2id::DEFAULT_ITERS,
+        argon2id::DEFAULT_LANES,
+    )
+}
+
+fn change_code_impl(
+    old_code: &[u8],
+    old_keyfile: &[u8],
+    new_code: &[u8],
+    new_keyfile: &[u8],
+    mem_kib: u32,
+    iters: u32,
+    lanes: u32,
+) -> Result<(), VaultError> {
+    if new_code.is_empty() {
+        return Err(VaultError::InvalidArg);
+    }
+    let dir = current_storage_dir()?;
+    let mut meta = read_meta(&dir)?;
+    let now = unix_now_secs();
+    if meta.lockout_until > now {
+        return Err(VaultError::RateLimited);
+    }
+    if meta.require_keyfile && old_keyfile.is_empty() {
+        return Err(VaultError::KeyfileRequired);
+    }
+
+    let old_aad = wrap_aad(&meta);
+    let mut old_kek = derive_kek(&meta, old_code, old_keyfile)?;
+    let res = aead_decrypt(&old_kek, &meta.key_nonce, &old_aad, &meta.wrapped_key);
+    zeroize(&mut old_kek);
+    let mut key_vec = match res {
+        Ok(v) => v,
+        Err(VaultError::WrongCode) => {
+            meta.failed_attempts = meta.failed_attempts.saturating_add(1);
+            let wait = cooldown_secs_for_attempts(meta.failed_attempts);
+            meta.lockout_until = if wait > 0 { now.saturating_add(wait) } else { 0 };
+            let _ = write_meta(&dir, &meta);
+            return Err(VaultError::WrongCode);
+        }
+        Err(err) => return Err(err),
+    };
+    if key_vec.len() != KEY_LEN {
+        zeroize(&mut key_vec);
+        return Err(VaultError::BadFormat);
+    }
+    let mut master_key = [0u8; KEY_LEN];
+    master_key.copy_from_slice(&key_vec);
+    zeroize(&mut key_vec);
+
+    rewrap_meta_v2(
+        &mut meta,
+        &master_key,
+        new_code,
+        new_keyfile,
+        mem_kib,
+        iters,
+        lanes,
+    )?;
+    set_master_key(master_key);
+    zeroize(&mut master_key);
     write_meta(&dir, &meta)
+}
+
+pub fn change_code(old_code: &[u8], new_code: &[u8]) -> Result<(), VaultError> {
+    change_code_v2(old_code, &[], new_code, &[])
 }
 
 pub fn set_remember_local(remember_local: bool) -> Result<(), VaultError> {
@@ -1470,6 +1818,10 @@ pub fn set_remember_local(remember_local: bool) -> Result<(), VaultError> {
     let mut key = get_master_key()?;
     let mut meta = read_meta(&dir)?;
     if remember_local {
+        if meta.require_keyfile {
+            zeroize(&mut key);
+            return Err(VaultError::InvalidArg);
+        }
         let blob = dpapi::protect(&key);
         zeroize(&mut key);
         let blob = blob.ok_or(VaultError::Io(io::Error::new(
@@ -1650,6 +2002,101 @@ mod tests {
             assert!(try_auto_unlock().is_err());
         }
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clv1_auto_upgrades_to_clv2_argon2id_on_unlock() {
+        let _guard = crate::tests::FFI_TEST_LOCK.lock().unwrap();
+        let dir = temp_dir("v1_upgrade");
+        fs::create_dir_all(&dir).unwrap();
+        set_storage_dir(dir.clone());
+
+        let mut master_key = [0x11u8; KEY_LEN];
+        let salt = [0x22u8; SALT_LEN];
+        let nonce = [0x33u8; NONCE_LEN];
+        let mut kek = pbkdf2_hmac_sha256(b"legacy-pass", &salt, 10_000);
+        let wrapped = aead_encrypt(&kek, &nonce, WRAP_AAD_V1, &master_key);
+        zeroize(&mut kek);
+        let v1_json = format!(
+            "{{\n  \"version\": 1,\n  \"kdf_iters\": 10000,\n  \"salt\": \"{}\",\n  \"key_nonce\": \"{}\",\n  \"wrapped_key\": \"{}\",\n  \"always_ask\": true\n}}\n",
+            hex_encode(&salt),
+            hex_encode(&nonce),
+            hex_encode(&wrapped)
+        );
+        fs::write(vault_meta_path(&dir), v1_json).unwrap();
+        assert_eq!(vault_version(), 1);
+
+        // Encrypt a sample payload under master_key
+        set_master_key(master_key);
+        let sealed = seal_tdf_payload(7004007, b"session-v1").unwrap();
+        lock_vault();
+        zeroize(&mut master_key);
+
+        // Unlock upgrades v1 -> v2 (small test params so debug runs fast)
+        unlock_vault_impl(b"legacy-pass", &[], 8_192, 1, 1).unwrap();
+        assert_eq!(vault_version(), 2);
+        assert_eq!(open_clv_payload(7004007, &sealed).unwrap(), b"session-v1");
+
+        // Re-unlock under v2 works
+        lock_vault();
+        unlock_vault_impl(b"legacy-pass", &[], 8_192, 1, 1).unwrap();
+        assert_eq!(open_clv_payload(7004007, &sealed).unwrap(), b"session-v1");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clv2_keyfile_aad_tamper_and_persistent_lockout() {
+        let _guard = crate::tests::FFI_TEST_LOCK.lock().unwrap();
+        let dir = temp_dir("v2_sec");
+        fs::create_dir_all(&dir).unwrap();
+        set_storage_dir(dir.clone());
+
+        let keyfile = b"usb-second-factor-64-bytes-secret-keyfile-material-1234567890ab";
+        create_vault_impl(b"strong-pass", keyfile, true, 8_192, 1, 1).unwrap();
+        assert_eq!(vault_version(), 2);
+        assert!(requires_keyfile());
+        // DPAPI remember must stay disabled whenever keyfile is required
+        assert!(!get_remember_local());
+
+        lock_vault();
+        assert!(try_auto_unlock().is_err());
+        assert!(matches!(
+            unlock_vault_impl(b"strong-pass", &[], 8_192, 1, 1),
+            Err(VaultError::KeyfileRequired)
+        ));
+        // Wrong keyfile fails 4 times -> persistent lockout activates
+        for _ in 0..4 {
+            assert!(matches!(
+                unlock_vault_impl(b"strong-pass", b"wrong-keyfile", 8_192, 1, 1),
+                Err(VaultError::WrongCode)
+            ));
+        }
+        assert!(lockout_remaining_secs() > 0);
+        // Simulate process restart
+        set_storage_dir(dir.clone());
+        assert!(matches!(
+            unlock_vault_impl(b"strong-pass", keyfile, 8_192, 1, 1),
+            Err(VaultError::RateLimited)
+        ));
+
+        // Clear lockout for tamper test
+        let mut meta = read_meta(&dir).unwrap();
+        meta.failed_attempts = 0;
+        meta.lockout_until = 0;
+        // Tamper require_keyfile -> AAD mismatch must reject even with matching KEK
+        let mut tampered = meta.clone();
+        tampered.require_keyfile = false;
+        write_meta(&dir, &tampered).unwrap();
+        assert!(matches!(
+            unlock_vault_impl(b"strong-pass", &[], 8_192, 1, 1),
+            Err(VaultError::WrongCode)
+        ));
+
+        // Restore valid meta and unlock with both factors
+        write_meta(&dir, &meta).unwrap();
+        unlock_vault_impl(b"strong-pass", keyfile, 8_192, 1, 1).unwrap();
+        assert!(is_unlocked());
         let _ = fs::remove_dir_all(&dir);
     }
 }

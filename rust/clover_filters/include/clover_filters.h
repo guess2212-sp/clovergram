@@ -26,6 +26,8 @@ typedef enum CloverStatus {
 	CLOVER_ERR_BAD_FORMAT = 11,
 	CLOVER_ERR_ALREADY_EXISTS = 12,
 	CLOVER_ERR_VAULT_LOCKED = 13,
+	CLOVER_ERR_KEYFILE_REQUIRED = 14,
+	CLOVER_ERR_RATE_LIMITED = 15,
 } CloverStatus;
 
 uint32_t clover_schema_version(void);
@@ -87,16 +89,32 @@ CloverStatus clover_build_server_order(
 	size_t out_cap,
 	size_t *out_len);
 
-/* CloverGram Rust Vault (CLV1: PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305 + optional DPAPI). */
+/* CloverGram Rust Vault (CLV2: Argon2id 64 MiB + ChaCha20-Poly1305 + optional keyfile/DPAPI; CLV1 auto-upgrade). */
 int32_t clover_vault_exists(void);
 int32_t clover_vault_is_unlocked(void);
 int32_t clover_vault_has_legacy_tdf(void);
 int32_t clover_vault_get_remember_local(void);
+uint32_t clover_vault_version(void);
+int32_t clover_vault_requires_keyfile(void);
+uint32_t clover_vault_lockout_remaining_secs(void);
+CloverStatus clover_vault_generate_keyfile(uint8_t *out_buf, size_t out_cap);
 CloverStatus clover_vault_try_auto_unlock(void);
 CloverStatus clover_vault_unlock(const uint8_t *code, size_t code_len);
+CloverStatus clover_vault_unlock_v2(
+	const uint8_t *code,
+	size_t code_len,
+	const uint8_t *keyfile,
+	size_t keyfile_len);
 CloverStatus clover_vault_create(
 	const uint8_t *code,
 	size_t code_len,
+	int32_t remember_local,
+	size_t *out_migrated);
+CloverStatus clover_vault_create_v2(
+	const uint8_t *code,
+	size_t code_len,
+	const uint8_t *keyfile,
+	size_t keyfile_len,
 	int32_t remember_local,
 	size_t *out_migrated);
 CloverStatus clover_vault_change_code(
@@ -104,6 +122,15 @@ CloverStatus clover_vault_change_code(
 	size_t old_len,
 	const uint8_t *new_code,
 	size_t new_len);
+CloverStatus clover_vault_change_code_v2(
+	const uint8_t *old_code,
+	size_t old_len,
+	const uint8_t *old_kf,
+	size_t old_kf_len,
+	const uint8_t *new_code,
+	size_t new_len,
+	const uint8_t *new_kf,
+	size_t new_kf_len);
 CloverStatus clover_vault_set_remember_local(int32_t remember_local);
 CloverStatus clover_vault_lock(void);
 CloverStatus clover_vault_seal_tdf_payload(
