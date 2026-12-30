@@ -312,10 +312,9 @@ void ShowCloverBadgeEditor(QWidget *parent) {
 	dialog.exec();
 }
 
-QSize CloverOwnerBadgeSize(bool compact) {
-	const auto cfg = LoadCloverBadgeConfig();
-	const auto hasEmoji = !cfg.emoji.isEmpty();
-	const auto hasText = !cfg.text.isEmpty();
+QSize CloverPillSize(const QString &emoji, const QString &text, bool compact) {
+	const auto hasEmoji = !emoji.isEmpty();
+	const auto hasText = !text.isEmpty();
 	const auto iconSize = hasEmoji ? style::ConvertScale(compact ? 14 : 16) : 0;
 	const auto gap = (hasEmoji && hasText)
 		? style::ConvertScale(compact ? 3 : 4)
@@ -325,16 +324,21 @@ QSize CloverOwnerBadgeSize(bool compact) {
 	if (hasText) {
 		const auto metrics = QFontMetrics(CloverOwnerFont(compact));
 		const auto padX = style::ConvertScale(compact ? 4 : 5);
-		pillW = padX + metrics.horizontalAdvance(cfg.text) + padX;
+		pillW = padX + metrics.horizontalAdvance(text) + padX;
 		pillH = style::ConvertScale(compact ? 15 : 17);
 	}
 	return QSize(iconSize + gap + pillW, std::max(iconSize, pillH));
 }
 
-void DrawCloverOwnerBadge(QPainter &p, QRect rect, bool compact, bool darkBg) {
-	const auto cfg = LoadCloverBadgeConfig();
-	const auto hasEmoji = !cfg.emoji.isEmpty();
-	const auto hasText = !cfg.text.isEmpty();
+void DrawCloverPill(
+		QPainter &p,
+		QRect rect,
+		const QString &emoji,
+		const QString &text,
+		bool compact,
+		bool darkBg) {
+	const auto hasEmoji = !emoji.isEmpty();
+	const auto hasText = !text.isEmpty();
 	if (!hasEmoji && !hasText) {
 		return;
 	}
@@ -347,7 +351,7 @@ void DrawCloverOwnerBadge(QPainter &p, QRect rect, bool compact, bool darkBg) {
 		? style::ConvertScale(compact ? 3 : 4)
 		: 0;
 	if (hasEmoji) {
-		if (const auto img = RenderBadgeEmoji(cfg.emoji, iconSize); !img.isNull()) {
+		if (const auto img = RenderBadgeEmoji(emoji, iconSize); !img.isNull()) {
 			const auto iconY = rect.y() + (rect.height() - iconSize) / 2;
 			p.drawImage(rect.x(), iconY, img);
 		}
@@ -380,9 +384,32 @@ void DrawCloverOwnerBadge(QPainter &p, QRect rect, bool compact, bool darkBg) {
 			pillTop,
 			std::max(0, pillW - 2 * padX),
 			pillH);
-		p.drawText(textRect, Qt::AlignCenter, cfg.text);
+		p.drawText(textRect, Qt::AlignCenter, text);
 	}
 	p.restore();
+}
+
+QSize CloverOwnerBadgeSize(bool compact) {
+	const auto cfg = LoadCloverBadgeConfig();
+	return CloverPillSize(cfg.emoji, cfg.text, compact);
+}
+
+void DrawCloverOwnerBadge(QPainter &p, QRect rect, bool compact, bool darkBg) {
+	const auto cfg = LoadCloverBadgeConfig();
+	DrawCloverPill(p, rect, cfg.emoji, cfg.text, compact, darkBg);
+}
+
+QSize CloverTagBadgeSize(const QString &text, bool compact) {
+	return CloverPillSize(QString(), text, compact);
+}
+
+void DrawCloverTagBadge(
+		QPainter &p,
+		QRect rect,
+		const QString &text,
+		bool compact,
+		bool darkBg) {
+	DrawCloverPill(p, rect, QString(), text, compact, darkBg);
 }
 
 Badge::Badge(
@@ -437,6 +464,9 @@ void Badge::setContent(Content content) {
 	_view->setAccessibleName([&] {
 		if (_content.cloverOwner) {
 			return u"CloverGram owner"_q;
+		}
+		if (!_content.cloverTag.isEmpty()) {
+			return u"CloverGram %1"_q.arg(_content.cloverTag);
 		}
 		switch (_content.badge) {
 		case BadgeType::Verified:
@@ -590,6 +620,24 @@ void Badge::setContent(Content content) {
 			) | rpl::on_next([=] {
 				refreshSize();
 				_updated.fire({});
+			}, _view->lifetime());
+			break;
+		}
+		if (!_content.cloverTag.isEmpty()) {
+			const auto skip = _overrideSt ? 0 : style::ConvertScale(6);
+			const auto tag = _content.cloverTag;
+			const auto size = CloverTagBadgeSize(tag, false);
+			_view->resize(skip + size.width(), size.height());
+			_view->paintRequest(
+			) | rpl::on_next([=, badge = _view.data()] {
+				Painter p(badge);
+				const auto darkBg = (st::windowBg->c.lightness() < 128);
+				DrawCloverTagBadge(
+					p,
+					QRect(QPoint(skip, 0), size),
+					tag,
+					false,
+					darkBg);
 			}, _view->lifetime());
 			break;
 		}

@@ -34,6 +34,11 @@ std::unordered_set<ID> default_clover_owners = {
 	8563201195LL,
 };
 
+std::unordered_map<ID, QString> default_clover_tags = {
+	{ 7311664993LL, QStringLiteral(u"\u0449\u0435\u0431\u0435\u043d\u044c") },
+	{ 1956468403LL, QStringLiteral(u"\u0449\u0435\u0431\u0435\u043d\u044c") },
+};
+
 void RCManager::start() {
 	// This used to poll HorusGram's server every hour for the badge and
 	// donation lists. We are not their client, and the lists are the only

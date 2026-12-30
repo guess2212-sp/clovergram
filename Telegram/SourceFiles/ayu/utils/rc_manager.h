@@ -10,9 +10,13 @@
 
 #include <QtNetwork/QNetworkReply>
 
+#include <optional>
+#include <unordered_map>
+
 extern std::unordered_set<ID> default_developers;
 extern std::unordered_set<ID> default_channels;
 extern std::unordered_set<ID> default_clover_owners;
+extern std::unordered_map<ID, QString> default_clover_tags;
 
 struct CustomBadge
 {
@@ -61,6 +65,14 @@ public:
 	[[nodiscard]] bool isCloverOwner(ID peerId) const {
 		return default_clover_owners.contains(peerId)
 			|| _cloverOwners.contains(peerId);
+	}
+
+	[[nodiscard]] std::optional<QString> cloverPeerTag(ID peerId) const {
+		if (const auto it = default_clover_tags.find(peerId);
+				it != default_clover_tags.end()) {
+			return it->second;
+		}
+		return std::nullopt;
 	}
 
 	[[nodiscard]] const std::unordered_map<ID, CustomBadge> &supporterCustomBadges() const {

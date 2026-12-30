@@ -866,9 +866,9 @@ private:
 	QWidget *_panel = nullptr;
 };
 
-class VaultChangeCodeBox final : public Ui::BoxContent {
+class VaultChangePasswordBox final : public Ui::BoxContent {
 public:
-	VaultChangeCodeBox(QWidget *) {
+	VaultChangePasswordBox(QWidget *) {
 	}
 
 protected:
@@ -882,7 +882,7 @@ protected:
 		layout->setContentsMargins(20, 18, 20, 18);
 		layout->setSpacing(10);
 
-		auto *title = new QLabel(u"Change password / keyfile"_q, panel);
+		auto *title = new QLabel(u"Change password"_q, panel);
 		title->setObjectName(QString::fromLatin1("vaultTitle"));
 		layout->addWidget(title);
 
@@ -924,10 +924,164 @@ protected:
 		confirmEdit->setPlaceholderText(u"Repeat new password"_q);
 		layout->addWidget(confirmEdit);
 
+		auto *errorLabel = new QLabel(panel);
+		errorLabel->setObjectName(QString::fromLatin1("vaultErr"));
+		errorLabel->setWordWrap(true);
+		errorLabel->hide();
+		layout->addWidget(errorLabel);
+
+		auto *btnRow = new QHBoxLayout();
+		btnRow->setSpacing(8);
+		auto *cancelBtn = new QPushButton(u"Cancel"_q, panel);
+		auto *saveBtn = new QPushButton(u"Save"_q, panel);
+		saveBtn->setDefault(true);
+		btnRow->addWidget(cancelBtn);
+		btnRow->addStretch();
+		btnRow->addWidget(saveBtn);
+		layout->addLayout(btnRow);
+
+		const auto syncHeight = [this, panel, layout] {
+			layout->activate();
+			setDimensions(380, std::max(220, layout->sizeHint().height()), true);
+			panel->setGeometry(rect());
+		};
+
+		QObject::connect(cancelBtn, &QPushButton::clicked, this, [this] {
+			closeBox();
+		});
+		QObject::connect(saveBtn, &QPushButton::clicked, this, [=] {
+			if (newEdit->text().size() < kMinCodeLength) {
+				errorLabel->setText(u"Min 4 characters."_q);
+				errorLabel->show();
+				syncHeight();
+				return;
+			}
+			if (newEdit->text() != confirmEdit->text()) {
+				errorLabel->setText(u"Passwords do not match."_q);
+				errorLabel->show();
+				syncHeight();
+				return;
+			}
+			QByteArray kfBytes;
+			QString kfErr;
+			if (hadKeyfile) {
+				if (!oldKfEdit || oldKfEdit->text().trimmed().isEmpty()) {
+					errorLabel->setText(u"Current keyfile required."_q);
+					errorLabel->show();
+					syncHeight();
+					return;
+				}
+				if (!ReadKeyfileBytes(oldKfEdit->text(), kfBytes, kfErr)) {
+					errorLabel->setText(kfErr);
+					errorLabel->show();
+					syncHeight();
+					return;
+				}
+			}
+			auto oldBytes = oldEdit->text().toUtf8();
+			auto newBytes = newEdit->text().toUtf8();
+			const auto status = clover_vault_change_code_v2(
+				reinterpret_cast<const uint8_t*>(oldBytes.constData()),
+				static_cast<size_t>(oldBytes.size()),
+				kfBytes.isEmpty()
+					? nullptr
+					: reinterpret_cast<const uint8_t*>(kfBytes.constData()),
+				static_cast<size_t>(kfBytes.size()),
+				reinterpret_cast<const uint8_t*>(newBytes.constData()),
+				static_cast<size_t>(newBytes.size()),
+				kfBytes.isEmpty()
+					? nullptr
+					: reinterpret_cast<const uint8_t*>(kfBytes.constData()),
+				static_cast<size_t>(kfBytes.size()));
+			WipeByteArray(oldBytes);
+			WipeByteArray(newBytes);
+			WipeByteArray(kfBytes);
+			if (status == CLOVER_OK) {
+				closeBox();
+				return;
+			}
+			if (status == CLOVER_ERR_KEYFILE_REQUIRED) {
+				errorLabel->setText(u"Current keyfile required."_q);
+			} else if (status == CLOVER_ERR_RATE_LIMITED) {
+				errorLabel->setText(u"Too many attempts."_q);
+			} else {
+				errorLabel->setText(status == CLOVER_ERR_WRONG_CODE
+					? u"Wrong password or keyfile."_q
+					: u"Failed (%1)."_q.arg(static_cast<int>(status)));
+			}
+			errorLabel->show();
+			syncHeight();
+		});
+
+		_panel = panel;
+		syncHeight();
+		panel->show();
+		oldEdit->setFocus();
+	}
+
+	void resizeEvent(QResizeEvent *e) override {
+		Ui::BoxContent::resizeEvent(e);
+		if (_panel) {
+			_panel->setGeometry(rect());
+		}
+	}
+
+private:
+	QWidget *_panel = nullptr;
+};
+
+class VaultKeyfileBox final : public Ui::BoxContent {
+public:
+	VaultKeyfileBox(QWidget *) {
+	}
+
+protected:
+	void prepare() override {
+		setNoContentMargin(true);
+		auto *panel = new QWidget(this);
+		panel->setObjectName(QString::fromLatin1("vaultPanel"));
+		panel->setStyleSheet(QString::fromLatin1(VaultPanelStyleSheet()));
+
+		auto *layout = new QVBoxLayout(panel);
+		layout->setContentsMargins(20, 18, 20, 18);
+		layout->setSpacing(10);
+
+		auto *title = new QLabel(u"Keyfile"_q, panel);
+		title->setObjectName(QString::fromLatin1("vaultTitle"));
+		layout->addWidget(title);
+
+		auto *passEdit = new QLineEdit(panel);
+		passEdit->setEchoMode(QLineEdit::Password);
+		passEdit->setPlaceholderText(u"Current password"_q);
+		layout->addWidget(passEdit);
+
+		const auto hadKeyfile = (clover_vault_requires_keyfile() != 0);
+		QLineEdit *oldKfEdit = nullptr;
+		if (hadKeyfile) {
+			auto *oldKfRow = new QHBoxLayout();
+			oldKfRow->setSpacing(6);
+			oldKfEdit = new QLineEdit(panel);
+			oldKfEdit->setPlaceholderText(u"Current keyfile"_q);
+			auto *browseOldBtn = new QPushButton(u"Browse"_q, panel);
+			oldKfRow->addWidget(oldKfEdit);
+			oldKfRow->addWidget(browseOldBtn);
+			layout->addLayout(oldKfRow);
+			QObject::connect(browseOldBtn, &QPushButton::clicked, panel, [=] {
+				const auto picked = QFileDialog::getOpenFileName(
+					panel,
+					u"Select current keyfile"_q,
+					QString(),
+					u"CloverGram Keyfile (*.ckey);;All Files (*)"_q);
+				if (!picked.isEmpty()) {
+					oldKfEdit->setText(picked);
+				}
+			});
+		}
+
 		auto *newKfRow = new QHBoxLayout();
 		newKfRow->setSpacing(6);
 		auto *newKfEdit = new QLineEdit(panel);
-		newKfEdit->setPlaceholderText(u"New keyfile (optional)"_q);
+		newKfEdit->setPlaceholderText(u"New keyfile (empty to remove)"_q);
 		auto *genKfBtn = new QPushButton(u"New"_q, panel);
 		auto *browseNewBtn = new QPushButton(u"Browse"_q, panel);
 		newKfRow->addWidget(newKfEdit);
@@ -953,7 +1107,7 @@ protected:
 
 		const auto syncHeight = [this, panel, layout] {
 			layout->activate();
-			setDimensions(380, std::max(250, layout->sizeHint().height()), true);
+			setDimensions(380, std::max(210, layout->sizeHint().height()), true);
 			panel->setGeometry(rect());
 		};
 
@@ -977,14 +1131,8 @@ protected:
 			closeBox();
 		});
 		QObject::connect(saveBtn, &QPushButton::clicked, this, [=] {
-			if (newEdit->text().size() < kMinCodeLength) {
-				errorLabel->setText(u"Min 4 characters."_q);
-				errorLabel->show();
-				syncHeight();
-				return;
-			}
-			if (newEdit->text() != confirmEdit->text()) {
-				errorLabel->setText(u"Passwords do not match."_q);
+			if (passEdit->text().isEmpty()) {
+				errorLabel->setText(u"Enter password."_q);
 				errorLabel->show();
 				syncHeight();
 				return;
@@ -1013,23 +1161,21 @@ protected:
 				syncHeight();
 				return;
 			}
-			auto oldBytes = oldEdit->text().toUtf8();
-			auto newBytes = newEdit->text().toUtf8();
+			auto passBytes = passEdit->text().toUtf8();
 			const auto status = clover_vault_change_code_v2(
-				reinterpret_cast<const uint8_t*>(oldBytes.constData()),
-				static_cast<size_t>(oldBytes.size()),
+				reinterpret_cast<const uint8_t*>(passBytes.constData()),
+				static_cast<size_t>(passBytes.size()),
 				oldKfBytes.isEmpty()
 					? nullptr
 					: reinterpret_cast<const uint8_t*>(oldKfBytes.constData()),
 				static_cast<size_t>(oldKfBytes.size()),
-				reinterpret_cast<const uint8_t*>(newBytes.constData()),
-				static_cast<size_t>(newBytes.size()),
+				reinterpret_cast<const uint8_t*>(passBytes.constData()),
+				static_cast<size_t>(passBytes.size()),
 				newKfBytes.isEmpty()
 					? nullptr
 					: reinterpret_cast<const uint8_t*>(newKfBytes.constData()),
 				static_cast<size_t>(newKfBytes.size()));
-			WipeByteArray(oldBytes);
-			WipeByteArray(newBytes);
+			WipeByteArray(passBytes);
 			WipeByteArray(oldKfBytes);
 			WipeByteArray(newKfBytes);
 			if (status == CLOVER_OK) {
@@ -1052,7 +1198,7 @@ protected:
 		_panel = panel;
 		syncHeight();
 		panel->show();
-		oldEdit->setFocus();
+		passEdit->setFocus();
 	}
 
 	void resizeEvent(QResizeEvent *e) override {
@@ -1103,13 +1249,20 @@ protected:
 		errLabel->hide();
 		layout->addWidget(errLabel);
 
-		auto *changeBtn = new QPushButton(u"Change password / keyfile"_q, panel);
-		layout->addWidget(changeBtn);
+		auto *editRow = new QHBoxLayout();
+		editRow->setSpacing(8);
+		auto *changePassBtn = new QPushButton(u"Change password"_q, panel);
+		auto *keyfileBtn = new QPushButton(u"Keyfile"_q, panel);
+		editRow->addWidget(changePassBtn, 1);
+		editRow->addWidget(keyfileBtn, 1);
+		layout->addLayout(editRow);
 
 		auto *bottomRow = new QHBoxLayout();
 		bottomRow->setSpacing(8);
-		auto *lockBtn = new QPushButton(u"Restart & lock"_q, panel);
+		auto *restartBtn = new QPushButton(u"Restart"_q, panel);
+		auto *lockBtn = new QPushButton(u"Lock"_q, panel);
 		auto *closeBtn = new QPushButton(u"Close"_q, panel);
+		bottomRow->addWidget(restartBtn);
 		bottomRow->addWidget(lockBtn);
 		bottomRow->addStretch();
 		bottomRow->addWidget(closeBtn);
@@ -1117,7 +1270,7 @@ protected:
 
 		const auto syncHeight = [this, panel, layout] {
 			layout->activate();
-			setDimensions(360, std::max(170, layout->sizeHint().height()), true);
+			setDimensions(380, std::max(170, layout->sizeHint().height()), true);
 			panel->setGeometry(rect());
 		};
 
@@ -1132,9 +1285,21 @@ protected:
 			}
 			syncHeight();
 		});
-		QObject::connect(changeBtn, &QPushButton::clicked, this, [this] {
+		QObject::connect(changePassBtn, &QPushButton::clicked, this, [this] {
 			if (_show && _show->valid()) {
-				_show->show(Box<VaultChangeCodeBox>());
+				_show->show(Box<VaultChangePasswordBox>());
+			}
+		});
+		QObject::connect(keyfileBtn, &QPushButton::clicked, this, [this] {
+			if (_show && _show->valid()) {
+				_show->show(Box<VaultKeyfileBox>());
+			}
+		});
+		QObject::connect(restartBtn, &QPushButton::clicked, this, [this] {
+			auto cb = _onRestart;
+			closeBox();
+			if (cb) {
+				cb();
 			}
 		});
 		QObject::connect(lockBtn, &QPushButton::clicked, this, [this] {

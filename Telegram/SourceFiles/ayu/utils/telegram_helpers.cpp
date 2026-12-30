@@ -176,6 +176,7 @@ ID getBareID(not_null<PeerData*> peer) {
 
 bool isExteraPeer(ID peerId) {
 	return RCManager::getInstance().isCloverOwner(peerId)
+		|| RCManager::getInstance().cloverPeerTag(peerId).has_value()
 		|| RCManager::getInstance().developers().contains(peerId)
 		|| RCManager::getInstance().channels().contains(peerId);
 }
@@ -204,6 +205,11 @@ CustomBadge getCustomBadge(ID peerId) {
 			.badge = Info::Profile::BadgeType::Extera,
 			.cloverOwner = true,
 		};
+	} else if (const auto tag = RCManager::getInstance().cloverPeerTag(getBareID(peer))) {
+		return Info::Profile::Badge::Content{
+			.badge = Info::Profile::BadgeType::Extera,
+			.cloverTag = *tag,
+		};
 	} else if (isCustomBadgePeer(getBareID(peer))) {
 		return Info::Profile::Badge::Content{
 			.badge = Info::Profile::BadgeType::ExteraCustom,
@@ -230,6 +236,7 @@ Fn<void()> badgeClickHandler(not_null<PeerData*> peer) {
 	{
 		const auto badge = ComputeExteraBadgeContent(peer);
 		const auto isOwner = RCManager::getInstance().isCloverOwner(getBareID(peer));
+		const auto cloverTag = RCManager::getInstance().cloverPeerTag(getBareID(peer));
 		const auto isCustomBadge = isCustomBadgePeer(getBareID(peer));
 		const auto isExtera = isExteraPeer(getBareID(peer));
 		const auto isSupporter = isSupporterPeer(getBareID(peer));
@@ -245,6 +252,9 @@ Fn<void()> badgeClickHandler(not_null<PeerData*> peer) {
 			text.text += cfg.text.isEmpty()
 				? u" — CloverGram"_q
 				: u" — CloverGram %1"_q.arg(cfg.text);
+		} else if (cloverTag) {
+			text = tr::bold(peer->name());
+			text.text += u" — CloverGram %1"_q.arg(*cloverTag);
 		} else if (isCustomBadge) {
 			const auto custom = getCustomBadge(getBareID(peer));
 			text = custom.text.isEmpty()
