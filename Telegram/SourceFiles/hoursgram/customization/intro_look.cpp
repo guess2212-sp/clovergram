@@ -1565,4 +1565,10 @@ void IntroLookBox(not_null<Ui::GenericBox*> box) {
 		});
 }
 
+void ReleaseIntroResources() {
+	Logo() = LogoState();
+	StickerStates().clear();
+	StickerStates().shrink_to_fit();
+}
+
 } // namespace HoursGram::Customization

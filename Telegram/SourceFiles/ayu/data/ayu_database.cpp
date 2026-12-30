@@ -10,6 +10,8 @@
 #include "ayu/libs/sqlite/sqlite_orm.h"
 #include "base/unixtime.h"
 
+#include <climits>
+
 using namespace sqlite_orm;
 auto storage = make_storage(
 	"./tdata/ayudata.db",
@@ -208,6 +210,8 @@ void runMigrations(decltype(storage) &storage) {
 
 namespace AyuDatabase {
 
+static sqlite3 *gOpenDb = nullptr;
+
 void moveCurrentDatabase() {
 	const auto time = base::unixtime::now();
 
@@ -247,13 +251,36 @@ void initialize() {
 	// a connection and are lost with it. The database is only renamed above,
 	// so it is kept open from here on, when nothing renames it any more.
 	try {
+		storage.on_open = [](sqlite3 *db) {
+			gOpenDb = db;
+			sqlite3_exec(
+				db,
+				"PRAGMA cache_size = -1024; PRAGMA mmap_size = 0;",
+				nullptr,
+				nullptr,
+				nullptr);
+		};
 		storage.open_forever();
 		storage.busy_timeout(5000);
 		storage.pragma.journal_mode(sqlite_orm::journal_mode::WAL);
 		storage.pragma.synchronous(1);
 	} catch (const std::exception &ex) {
+		gOpenDb = nullptr;
 		LOG(("Database pragmas failed: %1").arg(ex.what()));
 	}
+}
+
+void trimMemory() {
+	if (gOpenDb) {
+		sqlite3_exec(
+			gOpenDb,
+			"PRAGMA wal_checkpoint(PASSIVE); PRAGMA shrink_memory;",
+			nullptr,
+			nullptr,
+			nullptr);
+		sqlite3_db_release_memory(gOpenDb);
+	}
+	sqlite3_release_memory(INT_MAX);
 }
 
 void addEditedMessage(const EditedMessage &message) {

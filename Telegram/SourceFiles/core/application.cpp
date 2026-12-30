@@ -124,6 +124,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // HorusGram includes
 #include "ayu/ayu_infra.h"
 #include "ayu/ayu_settings.h"
+#include "ayu/data/ayu_database.h"
+#include "hoursgram/customization/intro_look.h"
+#include "hoursgram/customization/video_background.h"
+
+#ifdef Q_OS_WIN
+#include <malloc.h>
+#endif // Q_OS_WIN
 
 #include <QtGui/QFont>
 #include <QtGui/QFontDatabase>
@@ -252,6 +259,10 @@ Application::Application()
 
 	_domain->activeSessionChanges(
 	) | rpl::on_next([=](Main::Session *session) {
+		if (session) {
+			HoursGram::Customization::ReleaseIntroMedia();
+			HoursGram::Customization::ReleaseIntroResources();
+		}
 		if (session && !UpdaterDisabled()) { // #TODO multi someSessionValue
 			UpdateChecker().setMtproto(session);
 		}
@@ -1198,6 +1209,21 @@ void Application::handleAppDeactivated() {
 		session->updates().updateOnline();
 	}
 	Ui::Tooltip::Hide();
+
+	static auto LastTrim = crl::time(0);
+	const auto now = crl::now();
+	if (!LastTrim || (now - LastTrim) >= crl::time(30 * 1000)) {
+		LastTrim = now;
+		clearEmojiSourceImages();
+		if (_domain->maybeLastOrSomeAuthedAccount()) {
+			HoursGram::Customization::ReleaseIntroMedia();
+			HoursGram::Customization::ReleaseIntroResources();
+		}
+		AyuDatabase::trimMemory();
+#ifdef Q_OS_WIN
+		_heapmin();
+#endif // Q_OS_WIN
+	}
 }
 
 rpl::producer<bool> Application::appDeactivatedValue() const {

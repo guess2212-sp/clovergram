@@ -219,9 +219,19 @@ public:
 		return result;
 	}
 	// The one behind the login screen.
+	static bool &IntroCreated() {
+		static auto created = false;
+		return created;
+	}
 	static Player &Intro() {
+		IntroCreated() = true;
 		static auto result = Player(u"hoursgram_intro/"_q, 10, 0);
 		return result;
+	}
+	static void ReleaseIntroIfCreated() {
+		if (IntroCreated()) {
+			Intro().releaseIdle();
+		}
 	}
 
 	[[nodiscard]] bool paint(QPainter &p, QSize fill, QRect clip);
@@ -250,6 +260,7 @@ public:
 	}
 	void setBlur(int value);
 	void setDim(int value);
+	void releaseIdle();
 
 private:
 	Player(QString folder, int blur, int dim);
@@ -273,6 +284,7 @@ private:
 	uint64 _generation = 0;
 	bool _decoding = false;
 	crl::time _lastPaint = 0;
+	bool _released = false;
 	rpl::event_stream<> _repaints;
 
 };
@@ -320,6 +332,7 @@ void Player::save() const {
 
 void Player::start() {
 	stop();
+	_released = false;
 	if (_video.isEmpty()) {
 		return;
 	}
@@ -340,6 +353,14 @@ void Player::stop() {
 	_decoder = nullptr;
 	_decoding = false;
 	_frame = QImage();
+}
+
+void Player::releaseIdle() {
+	if (_video.isEmpty()) {
+		return;
+	}
+	stop();
+	_released = true;
 }
 
 void Player::tick() {
@@ -384,6 +405,9 @@ void Player::tick() {
 }
 
 bool Player::paint(QPainter &p, QSize fill, QRect clip) {
+	if (_released && !_video.isEmpty()) {
+		start();
+	}
 	if (!_decoder && _frame.isNull()) {
 		return false;
 	}
@@ -592,6 +616,10 @@ void SetIntroMediaBlur(int value) {
 
 void SetIntroMediaDim(int value) {
 	Player::Intro().setDim(value);
+}
+
+void ReleaseIntroMedia() {
+	Player::ReleaseIntroIfCreated();
 }
 
 } // namespace HoursGram::Customization

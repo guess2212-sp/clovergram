@@ -55,5 +55,6 @@ bool SetIntroMedia(const QString &suffix, const QByteArray &bytes);
 [[nodiscard]] int IntroMediaDim();
 void SetIntroMediaBlur(int value);
 void SetIntroMediaDim(int value);
+void ReleaseIntroMedia();
 
 } // namespace HoursGram::Customization

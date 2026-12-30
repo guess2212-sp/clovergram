@@ -100,5 +100,6 @@ void SetIntroStep(const QString &step);
 // The first time, the look of the login screen is the one HorusGram comes
 // with (Resources/hoursgram-intro-look.json, a file of the constructor).
 void EnsureDefaultIntroLook();
+void ReleaseIntroResources();
 
 } // namespace HoursGram::Customization
