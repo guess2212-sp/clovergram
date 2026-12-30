@@ -3799,7 +3799,7 @@ void TopBar::setupPinnedToTopGifts(
 										+ QString::number(gift.id)
 										+ '-'
 										+ QString::number(selection.number),
-									.title = u"CloverGram",
+									.title = u"CloverGram"_q,
 									.number = selection.number,
 									.model = std::move(model),
 									.pattern = std::move(pattern),
