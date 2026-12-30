@@ -22,6 +22,10 @@ typedef enum CloverStatus {
 	CLOVER_ERR_NOT_INITIALIZED = 7,
 	CLOVER_ERR_IO = 8,
 	CLOVER_ERR_PANIC = 9,
+	CLOVER_ERR_WRONG_CODE = 10,
+	CLOVER_ERR_BAD_FORMAT = 11,
+	CLOVER_ERR_ALREADY_EXISTS = 12,
+	CLOVER_ERR_VAULT_LOCKED = 13,
 } CloverStatus;
 
 uint32_t clover_schema_version(void);
@@ -80,6 +84,40 @@ CloverStatus clover_build_server_order(
 	size_t len,
 	int32_t is_premium,
 	int32_t *out_ids,
+	size_t out_cap,
+	size_t *out_len);
+
+/* CloverGram Rust Vault (CLV1: PBKDF2-HMAC-SHA256 + ChaCha20-Poly1305 + optional DPAPI). */
+int32_t clover_vault_exists(void);
+int32_t clover_vault_is_unlocked(void);
+int32_t clover_vault_has_legacy_tdf(void);
+int32_t clover_vault_get_remember_local(void);
+CloverStatus clover_vault_try_auto_unlock(void);
+CloverStatus clover_vault_unlock(const uint8_t *code, size_t code_len);
+CloverStatus clover_vault_create(
+	const uint8_t *code,
+	size_t code_len,
+	int32_t remember_local,
+	size_t *out_migrated);
+CloverStatus clover_vault_change_code(
+	const uint8_t *old_code,
+	size_t old_len,
+	const uint8_t *new_code,
+	size_t new_len);
+CloverStatus clover_vault_set_remember_local(int32_t remember_local);
+CloverStatus clover_vault_lock(void);
+CloverStatus clover_vault_seal_tdf_payload(
+	int32_t version,
+	const uint8_t *plain,
+	size_t plain_len,
+	uint8_t *out_buf,
+	size_t out_cap,
+	size_t *out_len);
+CloverStatus clover_vault_open_clv_payload(
+	int32_t version,
+	const uint8_t *sealed,
+	size_t sealed_len,
+	uint8_t *out_buf,
 	size_t out_cap,
 	size_t *out_len);
 

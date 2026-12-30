@@ -109,6 +109,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/ui/settings/settings_other.h"
 #include "hoursgram/music/music_window.h"
 #include "hoursgram/code/hm_code.h"
+#include "hoursgram/vault/clover_vault_ui.h"
 #include "styles/style_ayu_icons.h"
 #include "styles/style_hoursgram_design.h"
 #include "ayu/ui/utils/ayu_profile_values.h"
@@ -427,6 +428,13 @@ void Cover::refreshQrButtonGeometry(int newWidth) {
 	});
 }
 
+[[nodiscard]] rpl::producer<QString> VaultStatusLabel() {
+	return rpl::single(
+		HoursGram::Vault::Exists()
+			? u"CLV1"_q
+			: (UsesRussianLabels() ? u"Выкл"_q : u"Off"_q));
+}
+
 void ShowStreamerModeBox(not_null<Window::SessionController*> controller) {
 	controller->uiShow()->show(Box([](not_null<Ui::GenericBox*> box) {
 		box->setTitle(HoursGramLabel(u"Streamer mode"_q, u"Режим стримера"_q));
@@ -531,6 +539,18 @@ void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 			}
 		},
 		.keywords = { u"streamer"_q, u"capture"_q, u"obs"_q, u"privacy"_q },
+	});
+	builder.addButton({
+		.id = u"clovergram/tdata_vault"_q,
+		.title = HoursGramLabel(u"tdata Vault"_q, u"Шифрование tdata"_q),
+		.icon = HoursGramIcon(st::hoursgramIconPrivacy),
+		.label = VaultStatusLabel(),
+		.onClick = [=] {
+			HoursGram::Vault::ShowVaultSettingsDialog([] {
+				Core::Restart();
+			});
+		},
+		.keywords = { u"vault"_q, u"tdata"_q, u"encrypt"_q, u"password"_q, u"rust"_q },
 	});
 
 	addGroup(u"Chats and look"_q, u"Чаты и оформление"_q);
@@ -666,6 +686,18 @@ void BuildSectionButtons(SectionBuilder &builder) {
 			}
 		},
 		.keywords = { u"streamer"_q, u"capture"_q, u"obs"_q, u"privacy"_q },
+	});
+	builder.addButton({
+		.id = u"clovergram/tdata_vault"_q,
+		.title = HoursGramLabel(u"tdata Vault"_q, u"Шифрование tdata"_q),
+		.icon = { &st::menuIconLock },
+		.label = VaultStatusLabel(),
+		.onClick = [=] {
+			HoursGram::Vault::ShowVaultSettingsDialog([] {
+				Core::Restart();
+			});
+		},
+		.keywords = { u"vault"_q, u"tdata"_q, u"encrypt"_q, u"password"_q, u"rust"_q },
 	});
 	builder.addSkip();
 	builder.addDivider();

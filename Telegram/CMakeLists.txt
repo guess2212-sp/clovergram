@@ -1532,6 +1532,8 @@ PRIVATE
     hoursgram/customization/video_background.h
     hoursgram/filters/clover_filters_bridge.cpp
     hoursgram/filters/clover_filters_bridge.h
+    hoursgram/vault/clover_vault_ui.cpp
+    hoursgram/vault/clover_vault_ui.h
     hoursgram/index/peer_index.cpp
     hoursgram/index/peer_index.h
     hoursgram/music/music_common.cpp

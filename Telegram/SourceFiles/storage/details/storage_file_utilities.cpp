@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "storage/details/storage_file_utilities.h"
 
+#include "hoursgram/vault/clover_vault_ui.h"
 #include "base/platform/base_platform_file_utilities.h"
 #include "base/openssl_help.h"
 #include "base/random.h"
@@ -27,6 +28,8 @@ namespace {
 
 constexpr char TdfMagic[] = { 'T', 'D', 'F', '$' };
 constexpr auto TdfMagicLen = int(sizeof(TdfMagic));
+constexpr char ClvMagic[] = { 'C', 'L', 'V', '!' };
+constexpr auto ClvMagicLen = int(sizeof(ClvMagic));
 
 constexpr auto kStrongIterationsCount = 100'000;
 
@@ -183,12 +186,43 @@ bool WriteManager::writeNow(WriteEntry &&entry) {
 	const auto path = [&](char postfix) {
 		return this->path(entry, postfix);
 	};
-	const auto open = [&](auto &file, char postfix) {
-		return this->open(file, entry, postfix);
+	const auto useVault = HoursGram::Vault::IsUnlocked();
+	const auto version = qint32(AppVersion);
+	auto sealedPayload = QByteArray();
+	if (useVault) {
+		if (!HoursGram::Vault::SealPayload(version, entry.data, sealedPayload)) {
+			LOG(("Storage Error: CloverGram Vault failed to seal '%1'.").arg(entry.base));
+			return false;
+		}
+	}
+	const auto openFile = [&](auto &file, char postfix) {
+		if (!useVault) {
+			return this->open(file, entry, postfix);
+		}
+		file.setFileName(path(postfix));
+		if (!file.open(QIODevice::WriteOnly)) {
+			const auto dir = QDir(entry.basePath);
+			if (dir.exists()) {
+				return false;
+			} else if (!QDir().mkpath(dir.absolutePath())) {
+				return false;
+			} else if (!file.open(QIODevice::WriteOnly)) {
+				return false;
+			}
+		}
+		return (file.write(ClvMagic, ClvMagicLen) == qint64(ClvMagicLen))
+			&& (file.write(reinterpret_cast<const char*>(&version), sizeof(version)) == qint64(sizeof(version)));
 	};
 	auto writeError = QString();
 	const auto write = [&](auto &file) {
 		writeError = QString();
+		if (useVault) {
+			if (file.write(sealedPayload) == sealedPayload.size()) {
+				return true;
+			}
+			writeError = file.errorString();
+			return false;
+		}
 		if (file.write(entry.data) == entry.data.size()
 			&& file.write(entry.md5) == entry.md5.size()) {
 			return true;
@@ -204,7 +238,7 @@ bool WriteManager::writeNow(WriteEntry &&entry) {
 	const auto simple = path('0');
 	const auto backup = path('1');
 	QSaveFile save;
-	if (open(save, 's')) {
+	if (openFile(save, 's')) {
 		const auto written = write(save);
 		if (save.commit()) {
 			QFile::remove(simple);
@@ -221,7 +255,7 @@ bool WriteManager::writeNow(WriteEntry &&entry) {
 			).arg(safe, reason(save)));
 	}
 	QFile plain;
-	if (open(plain, '0')) {
+	if (openFile(plain, '0')) {
 		const auto written = write(plain);
 		base::Platform::FlushFileData(plain);
 		plain.close();
@@ -799,10 +833,17 @@ bool ReadFile(
 				).arg(name));
 			continue;
 		}
-		if (memcmp(magic, TdfMagic, TdfMagicLen)) {
+		const auto isClv = (memcmp(magic, ClvMagic, ClvMagicLen) == 0);
+		const auto isTdf = (memcmp(magic, TdfMagic, TdfMagicLen) == 0);
+		if (!isClv && !isTdf) {
 			DEBUG_LOG(("App Info: bad magic %1 in '%2'").arg(
 				Logs::mb(magic, TdfMagicLen).str(),
 				name));
+			continue;
+		}
+		if (isTdf && HoursGram::Vault::Exists()) {
+			LOG(("App Info: rejecting legacy TDF$ '%1' while CloverGram Vault is enabled."
+				).arg(name));
 			continue;
 		}
 
@@ -819,6 +860,26 @@ bool ReadFile(
 				).arg(name
 				).arg(AppVersion));
 			continue;
+		}
+
+		if (isClv) {
+			const auto sealed = f.readAll();
+			auto plain = QByteArray();
+			if (!HoursGram::Vault::OpenPayload(version, sealed, plain)) {
+				LOG(("App Info: bad CLV! payload in '%1' (locked or tampered)."
+					).arg(name));
+				continue;
+			}
+			result.data = std::move(plain);
+			result.version = version;
+			result.buffer.setBuffer(&result.data);
+			result.buffer.open(QIODevice::ReadOnly);
+			result.stream.setDevice(&result.buffer);
+			result.stream.setVersion(QDataStream::Qt_5_1);
+			if ((i == 0 && !toTry[1].isEmpty()) || i == 1) {
+				QFile::remove(toTry[1 - i]);
+			}
+			return true;
 		}
 
 		// read data

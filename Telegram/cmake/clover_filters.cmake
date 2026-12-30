@@ -19,6 +19,7 @@ if (CLOVER_FILTERS_USE_UMBRELLA AND WIN32)
         synchronization
         ws2_32
         bcrypt
+        crypt32
         userenv
         advapi32
     )
@@ -69,6 +70,7 @@ else()
         "${clover_filters_root}/src/lib.rs"
         "${clover_filters_root}/src/order.rs"
         "${clover_filters_root}/src/store.rs"
+        "${clover_filters_root}/src/vault.rs"
     )
 
     if (clover_cargo_env)
@@ -107,6 +109,7 @@ if (WIN32)
         synchronization
         ws2_32
         bcrypt
+        crypt32
         userenv
         advapi32
     )

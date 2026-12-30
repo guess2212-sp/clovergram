@@ -2,6 +2,7 @@
 
 pub mod order;
 pub mod store;
+pub mod vault;
 
 use std::ffi::CStr;
 use std::os::raw::c_char;
@@ -11,6 +12,7 @@ use std::slice;
 
 use order::OrderError;
 use store::StoreError;
+use vault::VaultError;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +27,59 @@ pub enum CloverStatus {
     NotInitialized = 7,
     IoError = 8,
     Panic = 9,
+    WrongCode = 10,
+    BadFormat = 11,
+    AlreadyExists = 12,
+    VaultLocked = 13,
+}
+
+fn map_vault_err(err: VaultError) -> CloverStatus {
+    match err {
+        VaultError::NotInitialized => CloverStatus::NotInitialized,
+        VaultError::AlreadyExists => CloverStatus::AlreadyExists,
+        VaultError::NotFound => CloverStatus::NotFound,
+        VaultError::Locked => CloverStatus::VaultLocked,
+        VaultError::WrongCode => CloverStatus::WrongCode,
+        VaultError::BadFormat => CloverStatus::BadFormat,
+        VaultError::InvalidArg => CloverStatus::InvalidArg,
+        VaultError::Io(_) => CloverStatus::IoError,
+    }
+}
+
+unsafe fn read_u8_slice<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8], CloverStatus> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    if ptr.is_null() {
+        return Err(CloverStatus::NullArg);
+    }
+    if len > isize::MAX as usize {
+        return Err(CloverStatus::InvalidArg);
+    }
+    Ok(slice::from_raw_parts(ptr, len))
+}
+
+unsafe fn write_u8_slice(
+    src: &[u8],
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> CloverStatus {
+    if !out_len.is_null() {
+        *out_len = src.len();
+    }
+    if src.is_empty() {
+        return CloverStatus::Ok;
+    }
+    if out_buf.is_null() {
+        return CloverStatus::NullArg;
+    }
+    if out_cap < src.len() {
+        return CloverStatus::BufferTooSmall;
+    }
+    let dst = slice::from_raw_parts_mut(out_buf, src.len());
+    dst.copy_from_slice(src);
+    CloverStatus::Ok
 }
 
 fn map_order_err(err: OrderError) -> CloverStatus {
@@ -103,7 +158,9 @@ pub unsafe extern "C" fn clover_init_store(storage_dir_utf8: *const c_char) -> C
         if dir_str.is_empty() {
             return CloverStatus::InvalidArg;
         }
-        store::init_store(PathBuf::from(dir_str));
+        let dir = PathBuf::from(dir_str);
+        store::init_store(dir.clone());
+        vault::set_storage_dir(dir);
         CloverStatus::Ok
     })
 }
@@ -255,6 +312,165 @@ pub unsafe extern "C" fn clover_build_server_order(
     })
 }
 
+#[no_mangle]
+pub extern "C" fn clover_vault_exists() -> i32 {
+    match catch_unwind(|| if vault::exists() { 1 } else { 0 }) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn clover_vault_is_unlocked() -> i32 {
+    match catch_unwind(|| if vault::is_unlocked() { 1 } else { 0 }) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn clover_vault_has_legacy_tdf() -> i32 {
+    match catch_unwind(|| if vault::has_legacy_tdf() { 1 } else { 0 }) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn clover_vault_get_remember_local() -> i32 {
+    match catch_unwind(|| if vault::get_remember_local() { 1 } else { 0 }) {
+        Ok(v) => v,
+        Err(_) => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn clover_vault_try_auto_unlock() -> CloverStatus {
+    guard_ffi(|| match vault::try_auto_unlock() {
+        Ok(()) => CloverStatus::Ok,
+        Err(err) => map_vault_err(err),
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn clover_vault_unlock(code: *const u8, code_len: usize) -> CloverStatus {
+    guard_ffi(|| {
+        let bytes = match read_u8_slice(code, code_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        match vault::unlock_vault(bytes) {
+            Ok(()) => CloverStatus::Ok,
+            Err(err) => map_vault_err(err),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn clover_vault_create(
+    code: *const u8,
+    code_len: usize,
+    remember_local: i32,
+    out_migrated: *mut usize,
+) -> CloverStatus {
+    guard_ffi(|| {
+        let bytes = match read_u8_slice(code, code_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        match vault::create_vault(bytes, remember_local != 0) {
+            Ok(n) => {
+                if !out_migrated.is_null() {
+                    *out_migrated = n;
+                }
+                CloverStatus::Ok
+            }
+            Err(err) => map_vault_err(err),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn clover_vault_change_code(
+    old_code: *const u8,
+    old_len: usize,
+    new_code: *const u8,
+    new_len: usize,
+) -> CloverStatus {
+    guard_ffi(|| {
+        let old_bytes = match read_u8_slice(old_code, old_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        let new_bytes = match read_u8_slice(new_code, new_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        match vault::change_code(old_bytes, new_bytes) {
+            Ok(()) => CloverStatus::Ok,
+            Err(err) => map_vault_err(err),
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn clover_vault_set_remember_local(remember_local: i32) -> CloverStatus {
+    guard_ffi(|| match vault::set_remember_local(remember_local != 0) {
+        Ok(()) => CloverStatus::Ok,
+        Err(err) => map_vault_err(err),
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn clover_vault_lock() -> CloverStatus {
+    guard_ffi(|| {
+        vault::lock_vault();
+        CloverStatus::Ok
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn clover_vault_seal_tdf_payload(
+    version: i32,
+    plain: *const u8,
+    plain_len: usize,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> CloverStatus {
+    guard_ffi(|| {
+        let bytes = match read_u8_slice(plain, plain_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        match vault::seal_tdf_payload(version, bytes) {
+            Ok(sealed) => write_u8_slice(&sealed, out_buf, out_cap, out_len),
+            Err(err) => map_vault_err(err),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn clover_vault_open_clv_payload(
+    version: i32,
+    sealed: *const u8,
+    sealed_len: usize,
+    out_buf: *mut u8,
+    out_cap: usize,
+    out_len: *mut usize,
+) -> CloverStatus {
+    guard_ffi(|| {
+        let bytes = match read_u8_slice(sealed, sealed_len) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        match vault::open_clv_payload(version, bytes) {
+            Ok(plain) => write_u8_slice(&plain, out_buf, out_cap, out_len),
+            Err(err) => map_vault_err(err),
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,8 +478,8 @@ mod tests {
     use std::sync::Mutex;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    // Global store tests must not race each other.
-    static FFI_TEST_LOCK: Mutex<()> = Mutex::new(());
+    // Global store/vault tests must not race each other.
+    pub(crate) static FFI_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn temp_store_dir(name: &str) -> PathBuf {
         let nanos = SystemTime::now()
