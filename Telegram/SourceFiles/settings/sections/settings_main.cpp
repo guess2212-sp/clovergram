@@ -110,6 +110,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "hoursgram/music/music_window.h"
 #include "hoursgram/code/hm_code.h"
 #include "hoursgram/vault/clover_vault_ui.h"
+#include "hoursgram/virustotal/clover_virustotal.h"
 #include "styles/style_ayu_icons.h"
 #include "styles/style_hoursgram_design.h"
 #include "ayu/ui/utils/ayu_profile_values.h"
@@ -431,7 +432,14 @@ void Cover::refreshQrButtonGeometry(int newWidth) {
 [[nodiscard]] rpl::producer<QString> VaultStatusLabel() {
 	return rpl::single(
 		HoursGram::Vault::Exists()
-			? u"CLV1"_q
+			? (UsesRussianLabels() ? u"Вкл"_q : u"On"_q)
+			: (UsesRussianLabels() ? u"Выкл"_q : u"Off"_q));
+}
+
+[[nodiscard]] rpl::producer<QString> VirusTotalStatusLabel() {
+	return rpl::single(
+		HoursGram::VirusTotal::HasApiKey()
+			? (UsesRussianLabels() ? u"Вкл"_q : u"On"_q)
 			: (UsesRussianLabels() ? u"Выкл"_q : u"Off"_q));
 }
 
@@ -551,6 +559,16 @@ void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 			});
 		},
 		.keywords = { u"vault"_q, u"tdata"_q, u"encrypt"_q, u"password"_q, u"rust"_q },
+	});
+	builder.addButton({
+		.id = u"clovergram/virustotal"_q,
+		.title = rpl::single(u"VirusTotal"_q),
+		.icon = HoursGramIcon(st::hoursgramIconPrivacy),
+		.label = VirusTotalStatusLabel(),
+		.onClick = [=] {
+			HoursGram::VirusTotal::ShowSettingsDialog();
+		},
+		.keywords = { u"virustotal"_q, u"vt"_q, u"scan"_q, u"virus"_q, u"api"_q },
 	});
 
 	addGroup(u"Chats and look"_q, u"Чаты и оформление"_q);
@@ -698,6 +716,16 @@ void BuildSectionButtons(SectionBuilder &builder) {
 			});
 		},
 		.keywords = { u"vault"_q, u"tdata"_q, u"encrypt"_q, u"password"_q, u"rust"_q },
+	});
+	builder.addButton({
+		.id = u"clovergram/virustotal"_q,
+		.title = rpl::single(u"VirusTotal"_q),
+		.icon = { &st::menuIconInfo },
+		.label = VirusTotalStatusLabel(),
+		.onClick = [=] {
+			HoursGram::VirusTotal::ShowSettingsDialog();
+		},
+		.keywords = { u"virustotal"_q, u"vt"_q, u"scan"_q, u"virus"_q, u"api"_q },
 	});
 	builder.addSkip();
 	builder.addDivider();

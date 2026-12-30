@@ -30,31 +30,28 @@ constexpr auto kClvOverhead = size_t(12 + 16);
 
 void ApplyDarkStyle(QDialog &dialog) {
 	dialog.setStyleSheet(QString::fromLatin1(
-		"QDialog { background-color: #17191c; color: #e6e8eb; }"
-		"QLabel { color: #e6e8eb; font-size: 13px; }"
-		"QLabel#vaultTitle { font-size: 17px; font-weight: 600; color: #f2f4f7; }"
-		"QLabel#vaultSub { color: #9aa0a6; font-size: 12px; }"
-		"QLabel#vaultErr { color: #ff5a5f; font-size: 12px; }"
-		"QLabel#vaultOk { color: #34c759; font-size: 12px; font-weight: 600; }"
-		"QLineEdit { background-color: #23262b; color: #f2f4f7; "
-		"border: 1px solid #333842; border-radius: 8px; padding: 8px 10px; "
+		"QDialog { background-color: #1c1c1e; color: #e5e5e7; }"
+		"QLabel { color: #e5e5e7; font-size: 13px; }"
+		"QLabel#vaultTitle { font-size: 16px; font-weight: 600; color: #f2f2f4; }"
+		"QLabel#vaultSub { color: #8e8e93; font-size: 12px; }"
+		"QLabel#vaultErr { color: #ff6b6b; font-size: 12px; }"
+		"QLineEdit { background-color: #242426; color: #f2f2f4; "
+		"border: 1px solid #343438; border-radius: 6px; padding: 8px 10px; "
 		"font-size: 13px; }"
-		"QLineEdit:focus { border: 1px solid #34c759; }"
-		"QCheckBox { color: #b8bec6; font-size: 12px; spacing: 8px; }"
-		"QCheckBox::indicator { width: 14px; height: 14px; border-radius: 4px; "
-		"border: 1px solid #454b56; background-color: #23262b; }"
-		"QCheckBox::indicator:checked { background-color: #2ea44f; "
-		"border: 1px solid #2ea44f; }"
-		"QPushButton { background-color: #262a31; color: #e6e8eb; "
-		"border: 1px solid #363b45; border-radius: 8px; padding: 8px 14px; "
+		"QLineEdit:focus { border: 1px solid #5a5a60; }"
+		"QCheckBox { color: #c7c7cc; font-size: 12px; spacing: 8px; }"
+		"QCheckBox::indicator { width: 14px; height: 14px; border-radius: 3px; "
+		"border: 1px solid #48484e; background-color: #242426; }"
+		"QCheckBox::indicator:checked { background-color: #8e8e93; "
+		"border: 1px solid #a1a1a6; }"
+		"QPushButton { background-color: #2c2c2e; color: #e5e5e7; "
+		"border: 1px solid #3a3a3e; border-radius: 6px; padding: 8px 14px; "
 		"font-size: 13px; }"
-		"QPushButton:hover { background-color: #30353e; }"
-		"QPushButton:disabled { color: #6c727c; background-color: #1e2126; }"
-		"QPushButton#vaultPrimary { background-color: #2ea44f; color: #ffffff; "
-		"border: none; font-weight: 600; }"
-		"QPushButton#vaultPrimary:hover { background-color: #34b759; }"
-		"QPushButton#vaultPrimary:disabled { background-color: #264830; color: #8da393; }"));
-	dialog.setMinimumWidth(360);
+		"QPushButton:hover { background-color: #36363a; }"
+		"QPushButton:pressed { background-color: #242426; }"
+		"QPushButton:disabled { color: #6c6c72; background-color: #222224; "
+		"border: 1px solid #2e2e32; }"));
+	dialog.setMinimumWidth(340);
 	dialog.setModal(true);
 }
 
@@ -168,7 +165,6 @@ void WipeByteArray(QByteArray &bytes) {
 	btnRow->setSpacing(8);
 	auto *exitBtn = new QPushButton(u"Exit"_q, &dialog);
 	auto *unlockBtn = new QPushButton(u"Unlock"_q, &dialog);
-	unlockBtn->setObjectName(QString::fromLatin1("vaultPrimary"));
 	unlockBtn->setDefault(true);
 	btnRow->addWidget(exitBtn);
 	btnRow->addStretch();
@@ -357,7 +353,6 @@ void WipeByteArray(QByteArray &bytes) {
 		startupPrompt ? u"Later"_q : u"Cancel"_q,
 		&dialog);
 	auto *enableBtn = new QPushButton(u"Encrypt"_q, &dialog);
-	enableBtn->setObjectName(QString::fromLatin1("vaultPrimary"));
 	enableBtn->setDefault(true);
 	btnRow->addWidget(cancelBtn);
 	btnRow->addStretch();
@@ -501,7 +496,6 @@ void RunChangeCodeDialog(QWidget *parent) {
 	auto *btnRow = new QHBoxLayout();
 	auto *cancelBtn = new QPushButton(u"Cancel"_q, &dialog);
 	auto *saveBtn = new QPushButton(u"Save"_q, &dialog);
-	saveBtn->setObjectName(QString::fromLatin1("vaultPrimary"));
 	saveBtn->setDefault(true);
 	btnRow->addWidget(cancelBtn);
 	btnRow->addStretch();
@@ -699,14 +693,7 @@ void ShowVaultSettingsDialog(const std::function<void()> &onRestart) {
 	title->setObjectName(QString::fromLatin1("vaultTitle"));
 	layout->addWidget(title);
 
-	const auto ver = clover_vault_version();
 	const auto hasKf = (clover_vault_requires_keyfile() != 0);
-	const auto badgeText = (ver >= 2)
-		? (hasKf ? u"CLV2 · Argon2id 64 MiB + Keyfile"_q : u"CLV2 · Argon2id 64 MiB"_q)
-		: u"CLV1 · PBKDF2"_q;
-	auto *badge = new QLabel(badgeText, &dialog);
-	badge->setObjectName(QString::fromLatin1("vaultOk"));
-	layout->addWidget(badge);
 
 	auto *rememberCheck = new QCheckBox(u"Remember on this PC"_q, &dialog);
 	rememberCheck->setChecked(clover_vault_get_remember_local() != 0);
@@ -740,9 +727,15 @@ void ShowVaultSettingsDialog(const std::function<void()> &onRestart) {
 		RunChangeCodeDialog(&dialog);
 	});
 
-	auto *lockBtn = new QPushButton(u"Lock and restart"_q, &dialog);
-	lockBtn->setObjectName(QString::fromLatin1("vaultPrimary"));
-	layout->addWidget(lockBtn);
+	auto *bottomRow = new QHBoxLayout();
+	bottomRow->setSpacing(8);
+	auto *lockBtn = new QPushButton(u"Restart & lock"_q, &dialog);
+	auto *closeBtn = new QPushButton(u"Close"_q, &dialog);
+	bottomRow->addWidget(lockBtn);
+	bottomRow->addStretch();
+	bottomRow->addWidget(closeBtn);
+	layout->addLayout(bottomRow);
+
 	QObject::connect(lockBtn, &QPushButton::clicked, &dialog, [&] {
 		clover_vault_lock();
 		dialog.accept();
@@ -750,9 +743,6 @@ void ShowVaultSettingsDialog(const std::function<void()> &onRestart) {
 			onRestart();
 		}
 	});
-
-	auto *closeBtn = new QPushButton(u"Close"_q, &dialog);
-	layout->addWidget(closeBtn);
 	QObject::connect(closeBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
 
 	dialog.exec();

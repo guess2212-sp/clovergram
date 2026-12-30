@@ -73,8 +73,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // HorusGram includes
 #include "data/data_audio_msg_id.h"
+#include "data/data_document_media.h"
 #include "hoursgram/music/music_window.h"
 #include "hoursgram/music/music_playlists_box.h"
+#include "hoursgram/virustotal/clover_virustotal.h"
 
 #include "lang/lang_keys.h"
 #include "main/main_app_config.h"
@@ -545,6 +547,33 @@ void AddDocumentActions(
 		}
 	}
 	AddSaveDocumentAction(menu, item, document, list);
+	if (!sending && !document->sticker()) {
+		menu->addAction(
+			u"VirusTotal"_q,
+			[=] {
+				if (!HoursGram::VirusTotal::HasApiKey()) {
+					HoursGram::VirusTotal::ShowSettingsDialog();
+					return;
+				}
+				const auto filepath = document->filepath(true);
+				if (!filepath.isEmpty()) {
+					HoursGram::VirusTotal::ScanLocalFile(
+						filepath,
+						document->filename());
+					return;
+				}
+				const auto media = document->createMediaView();
+				if (media && media->loaded() && !media->bytes().isEmpty()) {
+					HoursGram::VirusTotal::ScanBytes(
+						media->bytes(),
+						document->filename());
+					return;
+				}
+				HoursGram::VirusTotal::ShowNotDownloadedDialog(
+					document->filename());
+			},
+			&st::menuIconInfo);
+	}
 	AddCopyFilename(
 		menu,
 		document,

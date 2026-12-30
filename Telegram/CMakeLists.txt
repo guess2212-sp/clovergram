@@ -1534,6 +1534,8 @@ PRIVATE
     hoursgram/filters/clover_filters_bridge.h
     hoursgram/vault/clover_vault_ui.cpp
     hoursgram/vault/clover_vault_ui.h
+    hoursgram/virustotal/clover_virustotal.cpp
+    hoursgram/virustotal/clover_virustotal.h
     hoursgram/index/peer_index.cpp
     hoursgram/index/peer_index.h
     hoursgram/music/music_common.cpp
