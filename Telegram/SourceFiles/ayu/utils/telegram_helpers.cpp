@@ -236,8 +236,15 @@ Fn<void()> badgeClickHandler(not_null<PeerData*> peer) {
 
 		TextWithEntities text;
 		if (isOwner) {
+			if (peer->session().userPeerId() == peer->id) {
+				Info::Profile::ShowCloverBadgeEditor();
+				return;
+			}
+			const auto cfg = Info::Profile::LoadCloverBadgeConfig();
 			text = tr::bold(peer->name());
-			text.text += u" — CloverGram owner"_q;
+			text.text += cfg.text.isEmpty()
+				? u" — CloverGram"_q
+				: u" — CloverGram %1"_q.arg(cfg.text);
 		} else if (isCustomBadge) {
 			const auto custom = getCustomBadge(getBareID(peer));
 			text = custom.text.isEmpty()
