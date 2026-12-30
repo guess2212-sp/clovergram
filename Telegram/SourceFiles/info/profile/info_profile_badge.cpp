@@ -53,50 +53,46 @@ namespace {
 void DrawFourLeafClover(QPainter &p, QRectF rect) {
 	p.save();
 	p.setRenderHint(QPainter::Antialiasing, true);
-
-	const auto cx = rect.center().x();
-	const auto cy = rect.center().y() - rect.height() * 0.04;
-	const auto s = std::min(rect.width(), rect.height());
+	p.translate(rect.topLeft());
+	p.scale(rect.width() / 16.0, rect.height() / 16.0);
 
 	QPainterPath stem;
-	stem.moveTo(cx, cy + s * 0.10);
-	stem.quadTo(cx + s * 0.08, cy + s * 0.34, cx + s * 0.14, cy + s * 0.46);
-	p.setPen(QPen(
-		QColor(0x16, 0xa3, 0x4a),
-		std::max(1.0, s * 0.10),
-		Qt::SolidLine,
-		Qt::RoundCap));
+	stem.moveTo(8.0, 8.2);
+	stem.quadTo(8.0, 11.6, 9.7, 14.6);
+	p.setPen(QPen(QColor(0x22, 0xc5, 0x5e), 1.3, Qt::SolidLine, Qt::RoundCap));
 	p.setBrush(Qt::NoBrush);
 	p.drawPath(stem);
 
-	QLinearGradient grad(rect.topLeft(), rect.bottomRight());
-	grad.setColorAt(0.0, QColor(0x4a, 0xde, 0x80));
-	grad.setColorAt(0.55, QColor(0x22, 0xc5, 0x5e));
-	grad.setColorAt(1.0, QColor(0x16, 0xa3, 0x4a));
+	QPainterPath petal;
+	petal.moveTo(8.0, 6.7);
+	petal.cubicTo(7.1, 5.5, 5.0, 4.4, 5.0, 2.7);
+	petal.cubicTo(5.0, 1.3, 6.0, 0.7, 7.0, 0.9);
+	petal.cubicTo(7.55, 1.0, 7.85, 1.4, 8.0, 2.1);
+	petal.cubicTo(8.15, 1.4, 8.45, 1.0, 9.0, 0.9);
+	petal.cubicTo(10.0, 0.7, 11.0, 1.3, 11.0, 2.7);
+	petal.cubicTo(11.0, 4.4, 8.9, 5.5, 8.0, 6.7);
+	petal.closeSubpath();
 
+	struct LeafSpec {
+		double angle;
+		QColor color;
+	};
+	const LeafSpec leaves[4] = {
+		{ 45.0, QColor(0x4a, 0xde, 0x80) },
+		{ 135.0, QColor(0x22, 0xc5, 0x5e) },
+		{ 225.0, QColor(0x34, 0xd3, 0x99) },
+		{ 315.0, QColor(0x5e, 0xf2, 0xa8) },
+	};
 	p.setPen(Qt::NoPen);
-	p.setBrush(grad);
-
-	const auto rLeaf = s * 0.185;
-	const auto dist = s * 0.215;
-	constexpr double kAngles[4] = { -135.0, -45.0, 45.0, 135.0 };
-	for (const auto deg : kAngles) {
+	for (const auto &leaf : leaves) {
 		p.save();
-		p.translate(cx, cy);
-		p.rotate(deg);
-		p.drawEllipse(QPointF(dist, -rLeaf * 0.46), rLeaf, rLeaf);
-		p.drawEllipse(QPointF(dist, rLeaf * 0.46), rLeaf, rLeaf);
-		QPainterPath bridge;
-		bridge.moveTo(0, 0);
-		bridge.lineTo(dist, -rLeaf * 0.85);
-		bridge.lineTo(dist, rLeaf * 0.85);
-		bridge.closeSubpath();
-		p.drawPath(bridge);
+		p.translate(8.0, 7.4);
+		p.rotate(leaf.angle);
+		p.translate(-8.0, -7.6);
+		p.setBrush(leaf.color);
+		p.drawPath(petal);
 		p.restore();
 	}
-
-	p.setBrush(QColor(0xbb, 0xf7, 0xd0));
-	p.drawEllipse(QPointF(cx, cy), s * 0.08, s * 0.08);
 	p.restore();
 }
 
@@ -106,11 +102,12 @@ QSize CloverOwnerBadgeSize(bool compact) {
 	const auto font = CloverOwnerFont(compact);
 	const auto metrics = QFontMetrics(font);
 	const auto textW = metrics.horizontalAdvance(u"owner"_q);
-	const auto iconSize = style::ConvertScale(compact ? 11 : 12);
-	const auto padX = style::ConvertScale(compact ? 5 : 6);
+	const auto iconSize = style::ConvertScale(compact ? 12 : 14);
+	const auto padX = style::ConvertScale(compact ? 4 : 5);
 	const auto gap = style::ConvertScale(compact ? 3 : 4);
-	const auto height = style::ConvertScale(compact ? 16 : 18);
-	return QSize(padX + iconSize + gap + textW + padX, height);
+	const auto height = style::ConvertScale(compact ? 17 : 20);
+	const auto extraR = style::ConvertScale(2);
+	return QSize(padX + iconSize + gap + textW + padX + extraR, height);
 }
 
 void DrawCloverOwnerBadge(QPainter &p, QRect rect, bool compact, bool darkBg) {
@@ -133,8 +130,8 @@ void DrawCloverOwnerBadge(QPainter &p, QRect rect, bool compact, bool darkBg) {
 	p.setPen(QPen(border, 1.0));
 	p.drawRoundedRect(rf, radius, radius);
 
-	const auto iconSize = style::ConvertScale(compact ? 11 : 12);
-	const auto padX = style::ConvertScale(compact ? 5 : 6);
+	const auto iconSize = style::ConvertScale(compact ? 12 : 14);
+	const auto padX = style::ConvertScale(compact ? 4 : 5);
 	const auto gap = style::ConvertScale(compact ? 3 : 4);
 	const auto iconRect = QRectF(
 		rect.x() + padX,
