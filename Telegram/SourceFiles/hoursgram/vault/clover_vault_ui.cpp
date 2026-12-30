@@ -7,7 +7,6 @@ License: GPL-3.0-or-later
 #include "clover_filters.h"
 #include "settings.h"
 
-#include <QtCore/QLocale>
 #include <QtCore/QString>
 #include <QtCore/QTimer>
 #include <QtWidgets/QCheckBox>
@@ -15,7 +14,6 @@ License: GPL-3.0-or-later
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
-#include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QVBoxLayout>
 
@@ -29,20 +27,11 @@ constexpr auto kMinCodeLength = 4;
 constexpr auto kFreeAttempts = 3;
 constexpr auto kClvOverhead = size_t(12 + 16);
 
-[[nodiscard]] bool IsRussianUi() {
-	const auto locale = QLocale::system();
-	return locale.language() == QLocale::Russian;
-}
-
-[[nodiscard]] QString Tr(const char *en, const char *ru) {
-	return IsRussianUi() ? QString::fromUtf8(ru) : QString::fromUtf8(en);
-}
-
 void ApplyDarkStyle(QDialog &dialog) {
 	dialog.setStyleSheet(QString::fromLatin1(
 		"QDialog { background-color: #17191c; color: #e6e8eb; }"
 		"QLabel { color: #e6e8eb; font-size: 13px; }"
-		"QLabel#vaultTitle { font-size: 18px; font-weight: 600; color: #f2f4f7; }"
+		"QLabel#vaultTitle { font-size: 17px; font-weight: 600; color: #f2f4f7; }"
 		"QLabel#vaultSub { color: #9aa0a6; font-size: 12px; }"
 		"QLabel#vaultErr { color: #ff5a5f; font-size: 12px; }"
 		"QLabel#vaultOk { color: #34c759; font-size: 12px; font-weight: 600; }"
@@ -50,7 +39,11 @@ void ApplyDarkStyle(QDialog &dialog) {
 		"border: 1px solid #333842; border-radius: 8px; padding: 8px 10px; "
 		"font-size: 13px; }"
 		"QLineEdit:focus { border: 1px solid #34c759; }"
-		"QCheckBox { color: #cfd3d8; font-size: 12px; spacing: 6px; }"
+		"QCheckBox { color: #b8bec6; font-size: 12px; spacing: 8px; }"
+		"QCheckBox::indicator { width: 14px; height: 14px; border-radius: 4px; "
+		"border: 1px solid #454b56; background-color: #23262b; }"
+		"QCheckBox::indicator:checked { background-color: #2ea44f; "
+		"border: 1px solid #2ea44f; }"
 		"QPushButton { background-color: #262a31; color: #e6e8eb; "
 		"border: 1px solid #363b45; border-radius: 8px; padding: 8px 14px; "
 		"font-size: 13px; }"
@@ -60,7 +53,7 @@ void ApplyDarkStyle(QDialog &dialog) {
 		"border: none; font-weight: 600; }"
 		"QPushButton#vaultPrimary:hover { background-color: #34b759; }"
 		"QPushButton#vaultPrimary:disabled { background-color: #264830; color: #8da393; }"));
-	dialog.setMinimumWidth(400);
+	dialog.setMinimumWidth(360);
 	dialog.setModal(true);
 }
 
@@ -76,10 +69,6 @@ void ApplyDarkStyle(QDialog &dialog) {
 	}
 }
 
-[[nodiscard]] QByteArray ZeroSafeUtf8(const QString &text) {
-	return text.toUtf8();
-}
-
 void WipeByteArray(QByteArray &bytes) {
 	if (!bytes.isEmpty()) {
 		volatile char *p = bytes.data();
@@ -92,37 +81,23 @@ void WipeByteArray(QByteArray &bytes) {
 
 [[nodiscard]] bool RunUnlockDialog() {
 	QDialog dialog;
-	dialog.setWindowTitle(Tr("CloverGram Vault", "CloverGram Vault — Вход"));
+	dialog.setWindowTitle(u"CloverGram"_q);
 	ApplyDarkStyle(dialog);
 
 	auto *layout = new QVBoxLayout(&dialog);
 	layout->setContentsMargins(20, 18, 20, 18);
 	layout->setSpacing(10);
 
-	auto *title = new QLabel(
-		Tr("Decrypt tdata", "Расшифровка tdata"),
-		&dialog);
+	auto *title = new QLabel(u"Enter password to decrypt tdata"_q, &dialog);
 	title->setObjectName(QString::fromLatin1("vaultTitle"));
 	layout->addWidget(title);
 
-	auto *sub = new QLabel(
-		Tr("This tdata is encrypted by CloverGram Vault (CLV1) and cannot open "
-			"in Telegram Desktop or AyuGram. Enter your code to unlock.",
-			"Эта tdata зашифрована CloverGram Vault (CLV1) и не открывается "
-			"в Telegram Desktop и AyuGram. Введи код для разблокировки."),
-		&dialog);
-	sub->setObjectName(QString::fromLatin1("vaultSub"));
-	sub->setWordWrap(true);
-	layout->addWidget(sub);
-
 	auto *codeEdit = new QLineEdit(&dialog);
 	codeEdit->setEchoMode(QLineEdit::Password);
-	codeEdit->setPlaceholderText(Tr("Vault code / password", "Код / пароль"));
+	codeEdit->setPlaceholderText(u"Password"_q);
 	layout->addWidget(codeEdit);
 
-	auto *showCheck = new QCheckBox(
-		Tr("Show code", "Показать код"),
-		&dialog);
+	auto *showCheck = new QCheckBox(u"Show password"_q, &dialog);
 	layout->addWidget(showCheck);
 
 	auto *errorLabel = new QLabel(&dialog);
@@ -133,10 +108,8 @@ void WipeByteArray(QByteArray &bytes) {
 
 	auto *btnRow = new QHBoxLayout();
 	btnRow->setSpacing(8);
-	auto *exitBtn = new QPushButton(Tr("Exit", "Выйти"), &dialog);
-	auto *unlockBtn = new QPushButton(
-		Tr("Unlock", "Разблокировать"),
-		&dialog);
+	auto *exitBtn = new QPushButton(u"Exit"_q, &dialog);
+	auto *unlockBtn = new QPushButton(u"Unlock"_q, &dialog);
 	unlockBtn->setObjectName(QString::fromLatin1("vaultPrimary"));
 	unlockBtn->setDefault(true);
 	btnRow->addWidget(exitBtn);
@@ -152,11 +125,10 @@ void WipeByteArray(QByteArray &bytes) {
 	const auto updateCooldownUi = [&] {
 		if (cooldownLeft > 0) {
 			unlockBtn->setEnabled(false);
-			unlockBtn->setText(
-				Tr("Wait %1s", "Жди %1с").arg(cooldownLeft));
+			unlockBtn->setText(u"Wait %1s"_q.arg(cooldownLeft));
 		} else {
 			unlockBtn->setEnabled(true);
-			unlockBtn->setText(Tr("Unlock", "Разблокировать"));
+			unlockBtn->setText(u"Unlock"_q);
 		}
 	};
 
@@ -180,9 +152,9 @@ void WipeByteArray(QByteArray &bytes) {
 		if (cooldownLeft > 0) {
 			return;
 		}
-		auto utf8 = ZeroSafeUtf8(codeEdit->text());
+		auto utf8 = codeEdit->text().toUtf8();
 		if (utf8.isEmpty()) {
-			errorLabel->setText(Tr("Enter the code.", "Введи код."));
+			errorLabel->setText(u"Enter password."_q);
 			errorLabel->show();
 			return;
 		}
@@ -197,15 +169,9 @@ void WipeByteArray(QByteArray &bytes) {
 		}
 		++attempts;
 		codeEdit->selectAll();
-		if (status == CLOVER_ERR_WRONG_CODE) {
-			errorLabel->setText(Tr(
-				"Wrong code. Try again.",
-				"Неверный код. Попробуй ещё раз."));
-		} else {
-			errorLabel->setText(Tr(
-				"Failed to read vault (%1).",
-				"Ошибка чтения хранилища (%1).").arg(static_cast<int>(status)));
-		}
+		errorLabel->setText(status == CLOVER_ERR_WRONG_CODE
+			? u"Wrong password."_q
+			: u"Vault error (%1)."_q.arg(static_cast<int>(status)));
 		errorLabel->show();
 		const auto waitSec = CooldownSecondsForAttempts(attempts);
 		if (waitSec > 0) {
@@ -221,49 +187,28 @@ void WipeByteArray(QByteArray &bytes) {
 
 [[nodiscard]] bool RunSetupDialog(QWidget *parent, bool startupPrompt) {
 	QDialog dialog(parent);
-	dialog.setWindowTitle(
-		Tr("CloverGram Vault Setup", "Настройка CloverGram Vault"));
+	dialog.setWindowTitle(u"CloverGram"_q);
 	ApplyDarkStyle(dialog);
 
 	auto *layout = new QVBoxLayout(&dialog);
 	layout->setContentsMargins(20, 18, 20, 18);
 	layout->setSpacing(10);
 
-	auto *title = new QLabel(
-		Tr("Protect tdata with CloverGram Vault", "Защита tdata (CloverGram Vault)"),
-		&dialog);
+	auto *title = new QLabel(u"Set password for tdata"_q, &dialog);
 	title->setObjectName(QString::fromLatin1("vaultTitle"));
 	layout->addWidget(title);
 
-	auto *sub = new QLabel(
-		Tr("Encrypts all session files into CLV1 format (ChaCha20-Poly1305 + "
-			"PBKDF2 200k). After encryption, stock Telegram Desktop and AyuGram "
-			"cannot open this tdata, and moving it to another PC always requires "
-			"your code.",
-			"Шифрует файлы сессии в формат CLV1 (ChaCha20-Poly1305 + PBKDF2 200k). "
-			"После этого обычный Telegram Desktop и AyuGram не откроют эту tdata, "
-			"а при переносе на другой ПК всегда потребуется код."),
-		&dialog);
-	sub->setObjectName(QString::fromLatin1("vaultSub"));
-	sub->setWordWrap(true);
-	layout->addWidget(sub);
-
 	auto *codeEdit = new QLineEdit(&dialog);
 	codeEdit->setEchoMode(QLineEdit::Password);
-	codeEdit->setPlaceholderText(
-		Tr("New code / password (min 4 chars)", "Новый код / пароль (от 4 символов)"));
+	codeEdit->setPlaceholderText(u"Password"_q);
 	layout->addWidget(codeEdit);
 
 	auto *confirmEdit = new QLineEdit(&dialog);
 	confirmEdit->setEchoMode(QLineEdit::Password);
-	confirmEdit->setPlaceholderText(
-		Tr("Repeat code / password", "Повтори код / пароль"));
+	confirmEdit->setPlaceholderText(u"Repeat password"_q);
 	layout->addWidget(confirmEdit);
 
-	auto *rememberCheck = new QCheckBox(
-		Tr("Remember unlock on this PC only (still asks after moving tdata)",
-			"Запомнить на этом ПК (при переносе всё равно спросит код)"),
-		&dialog);
+	auto *rememberCheck = new QCheckBox(u"Remember on this PC"_q, &dialog);
 	rememberCheck->setChecked(false);
 	layout->addWidget(rememberCheck);
 
@@ -276,11 +221,9 @@ void WipeByteArray(QByteArray &bytes) {
 	auto *btnRow = new QHBoxLayout();
 	btnRow->setSpacing(8);
 	auto *cancelBtn = new QPushButton(
-		startupPrompt ? Tr("Later", "Позже") : Tr("Cancel", "Отмена"),
+		startupPrompt ? u"Later"_q : u"Cancel"_q,
 		&dialog);
-	auto *enableBtn = new QPushButton(
-		Tr("Encrypt tdata", "Зашифровать tdata"),
-		&dialog);
+	auto *enableBtn = new QPushButton(u"Encrypt"_q, &dialog);
 	enableBtn->setObjectName(QString::fromLatin1("vaultPrimary"));
 	enableBtn->setDefault(true);
 	btnRow->addWidget(cancelBtn);
@@ -294,20 +237,16 @@ void WipeByteArray(QByteArray &bytes) {
 		const auto c1 = codeEdit->text();
 		const auto c2 = confirmEdit->text();
 		if (c1.size() < kMinCodeLength) {
-			errorLabel->setText(Tr(
-				"Code must be at least 4 characters.",
-				"Код должен быть минимум 4 символа."));
+			errorLabel->setText(u"Min 4 characters."_q);
 			errorLabel->show();
 			return;
 		}
 		if (c1 != c2) {
-			errorLabel->setText(Tr(
-				"Codes do not match.",
-				"Коды не совпадают."));
+			errorLabel->setText(u"Passwords do not match."_q);
 			errorLabel->show();
 			return;
 		}
-		auto utf8 = ZeroSafeUtf8(c1);
+		auto utf8 = c1.toUtf8();
 		auto migrated = size_t(0);
 		const auto status = clover_vault_create(
 			reinterpret_cast<const uint8_t*>(utf8.constData()),
@@ -316,21 +255,13 @@ void WipeByteArray(QByteArray &bytes) {
 			&migrated);
 		WipeByteArray(utf8);
 		if (status != CLOVER_OK) {
-			errorLabel->setText(Tr(
-				"Failed to create vault (error %1).",
-				"Не удалось зашифровать tdata (ошибка %1).")
-				.arg(static_cast<int>(status)));
+			errorLabel->setText(
+				u"Failed (%1)."_q.arg(static_cast<int>(status)));
 			errorLabel->show();
 			return;
 		}
 		codeEdit->clear();
 		confirmEdit->clear();
-		QMessageBox::information(
-			&dialog,
-			Tr("CloverGram Vault", "CloverGram Vault"),
-			Tr("tdata encrypted (%1 files converted to CLV1).",
-				"tdata зашифрована (переведено файлов в CLV1: %1).")
-				.arg(static_cast<qulonglong>(migrated)));
 		dialog.accept();
 	});
 
@@ -340,34 +271,30 @@ void WipeByteArray(QByteArray &bytes) {
 
 void RunChangeCodeDialog(QWidget *parent) {
 	QDialog dialog(parent);
-	dialog.setWindowTitle(Tr("Change Vault Code", "Смена кода хранилища"));
+	dialog.setWindowTitle(u"CloverGram"_q);
 	ApplyDarkStyle(dialog);
 
 	auto *layout = new QVBoxLayout(&dialog);
 	layout->setContentsMargins(20, 18, 20, 18);
 	layout->setSpacing(10);
 
-	auto *title = new QLabel(
-		Tr("Change Vault Code", "Смена кода хранилища"),
-		&dialog);
+	auto *title = new QLabel(u"Change password"_q, &dialog);
 	title->setObjectName(QString::fromLatin1("vaultTitle"));
 	layout->addWidget(title);
 
 	auto *oldEdit = new QLineEdit(&dialog);
 	oldEdit->setEchoMode(QLineEdit::Password);
-	oldEdit->setPlaceholderText(Tr("Current code", "Текущий код"));
+	oldEdit->setPlaceholderText(u"Current password"_q);
 	layout->addWidget(oldEdit);
 
 	auto *newEdit = new QLineEdit(&dialog);
 	newEdit->setEchoMode(QLineEdit::Password);
-	newEdit->setPlaceholderText(
-		Tr("New code (min 4 chars)", "Новый код (от 4 символов)"));
+	newEdit->setPlaceholderText(u"New password"_q);
 	layout->addWidget(newEdit);
 
 	auto *confirmEdit = new QLineEdit(&dialog);
 	confirmEdit->setEchoMode(QLineEdit::Password);
-	confirmEdit->setPlaceholderText(
-		Tr("Repeat new code", "Повтори новый код"));
+	confirmEdit->setPlaceholderText(u"Repeat new password"_q);
 	layout->addWidget(confirmEdit);
 
 	auto *errorLabel = new QLabel(&dialog);
@@ -377,8 +304,8 @@ void RunChangeCodeDialog(QWidget *parent) {
 	layout->addWidget(errorLabel);
 
 	auto *btnRow = new QHBoxLayout();
-	auto *cancelBtn = new QPushButton(Tr("Cancel", "Отмена"), &dialog);
-	auto *saveBtn = new QPushButton(Tr("Save", "Сохранить"), &dialog);
+	auto *cancelBtn = new QPushButton(u"Cancel"_q, &dialog);
+	auto *saveBtn = new QPushButton(u"Save"_q, &dialog);
 	saveBtn->setObjectName(QString::fromLatin1("vaultPrimary"));
 	saveBtn->setDefault(true);
 	btnRow->addWidget(cancelBtn);
@@ -389,21 +316,17 @@ void RunChangeCodeDialog(QWidget *parent) {
 	QObject::connect(cancelBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
 	QObject::connect(saveBtn, &QPushButton::clicked, &dialog, [&] {
 		if (newEdit->text().size() < kMinCodeLength) {
-			errorLabel->setText(Tr(
-				"New code must be at least 4 characters.",
-				"Новый код должен быть минимум 4 символа."));
+			errorLabel->setText(u"Min 4 characters."_q);
 			errorLabel->show();
 			return;
 		}
 		if (newEdit->text() != confirmEdit->text()) {
-			errorLabel->setText(Tr(
-				"New codes do not match.",
-				"Новые коды не совпадают."));
+			errorLabel->setText(u"Passwords do not match."_q);
 			errorLabel->show();
 			return;
 		}
-		auto oldBytes = ZeroSafeUtf8(oldEdit->text());
-		auto newBytes = ZeroSafeUtf8(newEdit->text());
+		auto oldBytes = oldEdit->text().toUtf8();
+		auto newBytes = newEdit->text().toUtf8();
 		const auto status = clover_vault_change_code(
 			reinterpret_cast<const uint8_t*>(oldBytes.constData()),
 			static_cast<size_t>(oldBytes.size()),
@@ -412,17 +335,12 @@ void RunChangeCodeDialog(QWidget *parent) {
 		WipeByteArray(oldBytes);
 		WipeByteArray(newBytes);
 		if (status == CLOVER_OK) {
-			QMessageBox::information(
-				&dialog,
-				Tr("CloverGram Vault", "CloverGram Vault"),
-				Tr("Vault code updated.", "Код хранилища обновлён."));
 			dialog.accept();
 			return;
 		}
 		errorLabel->setText(status == CLOVER_ERR_WRONG_CODE
-			? Tr("Current code is wrong.", "Текущий код неверен.")
-			: Tr("Failed to update code (%1).", "Ошибка смены кода (%1).")
-				.arg(static_cast<int>(status)));
+			? u"Wrong password."_q
+			: u"Failed (%1)."_q.arg(static_cast<int>(status)));
 		errorLabel->show();
 	});
 
@@ -538,43 +456,22 @@ void ShowVaultSettingsDialog(const std::function<void()> &onRestart) {
 	}
 
 	QDialog dialog;
-	dialog.setWindowTitle(
-		Tr("CloverGram Vault (tdata)", "CloverGram Vault (tdata)"));
+	dialog.setWindowTitle(u"CloverGram"_q);
 	ApplyDarkStyle(dialog);
 
 	auto *layout = new QVBoxLayout(&dialog);
 	layout->setContentsMargins(20, 18, 20, 18);
 	layout->setSpacing(10);
 
-	auto *title = new QLabel(
-		Tr("tdata Vault", "Шифрование tdata"),
-		&dialog);
+	auto *title = new QLabel(u"tdata Vault"_q, &dialog);
 	title->setObjectName(QString::fromLatin1("vaultTitle"));
 	layout->addWidget(title);
 
-	auto *badge = new QLabel(
-		Tr("Protected · CLV1 (ChaCha20-Poly1305 + PBKDF2 200k)",
-			"Защищено · CLV1 (ChaCha20-Poly1305 + PBKDF2 200k)"),
-		&dialog);
+	auto *badge = new QLabel(u"Encrypted"_q, &dialog);
 	badge->setObjectName(QString::fromLatin1("vaultOk"));
 	layout->addWidget(badge);
 
-	auto *sub = new QLabel(
-		Tr("Plain Telegram Desktop and AyuGram cannot read this tdata. "
-			"When moved to another PC, CloverGram always asks for your code. "
-			"Uncheck 'Remember on this PC' to require the code on every launch here.",
-			"Обычный Telegram Desktop и AyuGram не могут прочитать эту tdata. "
-			"При переносе на другой ПК CloverGram всегда запросит код. "
-			"Сними галочку 'Запомнить на этом ПК', чтобы код спрашивался при каждом запуске."),
-		&dialog);
-	sub->setObjectName(QString::fromLatin1("vaultSub"));
-	sub->setWordWrap(true);
-	layout->addWidget(sub);
-
-	auto *rememberCheck = new QCheckBox(
-		Tr("Remember unlock on this PC (Windows DPAPI)",
-			"Запомнить на этом ПК (Windows DPAPI)"),
-		&dialog);
+	auto *rememberCheck = new QCheckBox(u"Remember on this PC"_q, &dialog);
 	rememberCheck->setChecked(clover_vault_get_remember_local() != 0);
 	layout->addWidget(rememberCheck);
 
@@ -591,27 +488,21 @@ void ShowVaultSettingsDialog(const std::function<void()> &onRestart) {
 		[&](bool checked) {
 			const auto status = clover_vault_set_remember_local(checked ? 1 : 0);
 			if (status != CLOVER_OK) {
-				errLabel->setText(Tr(
-					"Failed to update setting (%1).",
-					"Не удалось сохранить настройку (%1).")
-					.arg(static_cast<int>(status)));
+				errLabel->setText(
+					u"Failed (%1)."_q.arg(static_cast<int>(status)));
 				errLabel->show();
 			} else {
 				errLabel->hide();
 			}
 		});
 
-	auto *changeBtn = new QPushButton(
-		Tr("Change code / password", "Сменить код / пароль"),
-		&dialog);
+	auto *changeBtn = new QPushButton(u"Change password"_q, &dialog);
 	layout->addWidget(changeBtn);
 	QObject::connect(changeBtn, &QPushButton::clicked, &dialog, [&] {
 		RunChangeCodeDialog(&dialog);
 	});
 
-	auto *lockBtn = new QPushButton(
-		Tr("Lock and restart now", "Заблокировать и перезапустить"),
-		&dialog);
+	auto *lockBtn = new QPushButton(u"Lock and restart"_q, &dialog);
 	lockBtn->setObjectName(QString::fromLatin1("vaultPrimary"));
 	layout->addWidget(lockBtn);
 	QObject::connect(lockBtn, &QPushButton::clicked, &dialog, [&] {
@@ -622,7 +513,7 @@ void ShowVaultSettingsDialog(const std::function<void()> &onRestart) {
 		}
 	});
 
-	auto *closeBtn = new QPushButton(Tr("Close", "Закрыть"), &dialog);
+	auto *closeBtn = new QPushButton(u"Close"_q, &dialog);
 	layout->addWidget(closeBtn);
 	QObject::connect(closeBtn, &QPushButton::clicked, &dialog, &QDialog::reject);
 
