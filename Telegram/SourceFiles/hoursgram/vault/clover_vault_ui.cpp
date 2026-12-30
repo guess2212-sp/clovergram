@@ -6,24 +6,13 @@ License: GPL-3.0-or-later
 
 #include "clover_filters.h"
 #include "settings.h"
-#include "settings/settings_common.h"
-#include "ui/layers/generic_box.h"
+#include "ui/layers/box_content.h"
 #include "ui/layers/show.h"
-#include "ui/vertical_list.h"
-#include "ui/widgets/buttons.h"
-#include "ui/widgets/fields/input_field.h"
-#include "ui/widgets/fields/password_input.h"
-#include "ui/widgets/labels.h"
-#include "ui/wrap/vertical_layout.h"
-
-#include "styles/style_layers.h"
-#include "styles/style_settings.h"
-#include "styles/style_widgets.h"
 
 #include <QtCore/QFile>
 #include <QtCore/QString>
 #include <QtCore/QTimer>
-#include <QtGui/QColor>
+#include <QtGui/QResizeEvent>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QFileDialog>
@@ -32,12 +21,12 @@ License: GPL-3.0-or-later
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QVBoxLayout>
+#include <QtWidgets/QWidget>
 
 #include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <mutex>
-#include <optional>
 
 namespace HoursGram::Vault {
 namespace {
@@ -691,137 +680,148 @@ bool EnsureUnlockedOnStartup() {
 	return true;
 }
 
-void ShowErrorLabel(not_null<Ui::FlatLabel*> label, const QString &text) {
-	label->setTextColorOverride(QColor(0xff, 0x6b, 0x6b));
-	label->setText(text);
-	label->show();
+const char *VaultPanelStyleSheet() {
+	return
+		"#vaultPanel { background-color: #1c1c1e; color: #e5e5e7; }"
+		"QLabel { color: #e5e5e7; font-size: 13px; }"
+		"QLabel#vaultTitle { font-size: 16px; font-weight: 600; color: #f2f2f4; }"
+		"QLabel#vaultErr { color: #ff6b6b; font-size: 12px; }"
+		"QLineEdit { background-color: #242426; color: #f2f2f4; "
+		"border: 1px solid #343438; border-radius: 6px; padding: 8px 10px; "
+		"font-size: 13px; }"
+		"QLineEdit:focus { border: 1px solid #5a5a60; }"
+		"QCheckBox { color: #c7c7cc; font-size: 12px; spacing: 8px; }"
+		"QCheckBox::indicator { width: 14px; height: 14px; border-radius: 3px; "
+		"border: 1px solid #48484e; background-color: #242426; }"
+		"QCheckBox::indicator:checked { background-color: #8e8e93; "
+		"border: 1px solid #a1a1a6; }"
+		"QCheckBox:disabled { color: #6c6c72; }"
+		"QPushButton { background-color: #2c2c2e; color: #e5e5e7; "
+		"border: 1px solid #3a3a3e; border-radius: 6px; padding: 8px 14px; "
+		"font-size: 13px; }"
+		"QPushButton:hover { background-color: #36363a; }"
+		"QPushButton:pressed { background-color: #242426; }"
+		"QPushButton:disabled { color: #6c6c72; background-color: #222224; "
+		"border: 1px solid #2e2e32; }";
 }
 
-[[nodiscard]] not_null<Ui::PasswordInput*> AddPasswordRow(
-		not_null<Ui::VerticalLayout*> content,
-		rpl::producer<QString> placeholder,
-		const QString &value = QString()) {
-	const auto wrap = content->add(
-		object_ptr<Ui::RpWidget>(content),
-		st::boxRowPadding);
-	auto *field = new Ui::PasswordInput(
-		wrap,
-		st::defaultInputField,
-		std::move(placeholder),
-		value);
-	const auto initialWidth = std::max(
-		120,
-		st::boxWidth - st::boxRowPadding.left() - st::boxRowPadding.right());
-	field->resizeToWidth(initialWidth);
-	wrap->resize(initialWidth, field->height());
-	wrap->widthValue(
-	) | rpl::on_next([=](int width) {
-		if (width > 0) {
-			field->resizeToWidth(width);
-			field->moveToLeft(0, 0);
-		}
-	}, field->lifetime());
-	field->heightValue(
-	) | rpl::on_next([=](int h) {
-		if (wrap->height() != h) {
-			wrap->resize(wrap->width(), h);
-		}
-	}, wrap->lifetime());
-	return field;
-}
-
-void ShowSetupBox(std::shared_ptr<Ui::Show> show) {
-	if (!show || !show->valid()) {
-		return;
+class VaultSetupBox final : public Ui::BoxContent {
+public:
+	VaultSetupBox(QWidget *) {
 	}
-	show->show(Box([](not_null<Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Set password for tdata"_q));
-		const auto content = box->verticalLayout();
 
-		const auto codeEdit = AddPasswordRow(
-			content,
-			rpl::single(u"Password"_q));
-		const auto confirmEdit = AddPasswordRow(
-			content,
-			rpl::single(u"Repeat password"_q));
-		const auto keyfileEdit = content->add(
-			object_ptr<Ui::InputField>(
-				content,
-				st::defaultInputField,
-				rpl::single(u"Optional keyfile path"_q)),
-			st::boxRowPadding);
+protected:
+	void prepare() override {
+		setNoContentMargin(true);
+		auto *panel = new QWidget(this);
+		panel->setObjectName(QString::fromLatin1("vaultPanel"));
+		panel->setStyleSheet(QString::fromLatin1(VaultPanelStyleSheet()));
 
-		Ui::AddSkip(content);
-		const auto newKfBtn = Settings::AddButtonWithIcon(
-			content,
-			rpl::single(u"New keyfile..."_q),
-			st::settingsButtonNoIcon);
-		const auto browseKfBtn = Settings::AddButtonWithIcon(
-			content,
-			rpl::single(u"Browse keyfile..."_q),
-			st::settingsButtonNoIcon);
+		auto *layout = new QVBoxLayout(panel);
+		layout->setContentsMargins(20, 18, 20, 18);
+		layout->setSpacing(10);
 
-		const auto rememberStream = std::make_shared<rpl::event_stream<bool>>();
-		const auto rememberToggle = Settings::AddButtonWithIcon(
-			content,
-			rpl::single(u"Remember on this PC"_q),
-			st::settingsButtonNoIcon
-		)->toggleOn(
-			rpl::single(false) | rpl::then(rememberStream->events()));
+		auto *title = new QLabel(u"Set password for tdata"_q, panel);
+		title->setObjectName(QString::fromLatin1("vaultTitle"));
+		layout->addWidget(title);
 
-		const auto syncRememberState = [=] {
-			const auto hasKf = !keyfileEdit->getLastText().trimmed().isEmpty();
-			if (hasKf) {
-				rememberStream->fire(false);
-			}
-			rememberToggle->setDisabled(hasKf);
+		auto *codeEdit = new QLineEdit(panel);
+		codeEdit->setEchoMode(QLineEdit::Password);
+		codeEdit->setPlaceholderText(u"Password"_q);
+		layout->addWidget(codeEdit);
+
+		auto *confirmEdit = new QLineEdit(panel);
+		confirmEdit->setEchoMode(QLineEdit::Password);
+		confirmEdit->setPlaceholderText(u"Repeat password"_q);
+		layout->addWidget(confirmEdit);
+
+		auto *kfRow = new QHBoxLayout();
+		kfRow->setSpacing(6);
+		auto *keyfileEdit = new QLineEdit(panel);
+		keyfileEdit->setPlaceholderText(u"Optional keyfile"_q);
+		auto *newKfBtn = new QPushButton(u"New"_q, panel);
+		auto *browseKfBtn = new QPushButton(u"Browse"_q, panel);
+		kfRow->addWidget(keyfileEdit);
+		kfRow->addWidget(newKfBtn);
+		kfRow->addWidget(browseKfBtn);
+		layout->addLayout(kfRow);
+
+		auto *rememberCheck = new QCheckBox(u"Remember on this PC"_q, panel);
+		rememberCheck->setChecked(false);
+		layout->addWidget(rememberCheck);
+
+		auto *errorLabel = new QLabel(panel);
+		errorLabel->setObjectName(QString::fromLatin1("vaultErr"));
+		errorLabel->setWordWrap(true);
+		errorLabel->hide();
+		layout->addWidget(errorLabel);
+
+		auto *btnRow = new QHBoxLayout();
+		btnRow->setSpacing(8);
+		auto *cancelBtn = new QPushButton(u"Cancel"_q, panel);
+		auto *enableBtn = new QPushButton(u"Encrypt"_q, panel);
+		enableBtn->setDefault(true);
+		btnRow->addWidget(cancelBtn);
+		btnRow->addStretch();
+		btnRow->addWidget(enableBtn);
+		layout->addLayout(btnRow);
+
+		const auto syncHeight = [this, panel, layout] {
+			layout->activate();
+			setDimensions(380, std::max(220, layout->sizeHint().height()), true);
+			panel->setGeometry(rect());
 		};
 
-		newKfBtn->setClickedCallback([=] {
-			const auto created = GenerateNewKeyfile(box.get());
+		const auto syncRemember = [=] {
+			const auto hasKf = !keyfileEdit->text().trimmed().isEmpty();
+			if (hasKf) {
+				rememberCheck->setChecked(false);
+			}
+			rememberCheck->setEnabled(!hasKf);
+		};
+		QObject::connect(newKfBtn, &QPushButton::clicked, panel, [=] {
+			const auto created = GenerateNewKeyfile(panel);
 			if (!created.isEmpty()) {
 				keyfileEdit->setText(created);
-				syncRememberState();
+				syncRemember();
 			}
 		});
-		browseKfBtn->setClickedCallback([=] {
+		QObject::connect(browseKfBtn, &QPushButton::clicked, panel, [=] {
 			const auto picked = QFileDialog::getOpenFileName(
-				box.get(),
+				panel,
 				u"Select keyfile"_q,
 				QString(),
 				u"CloverGram Keyfile (*.ckey);;All Files (*)"_q);
 			if (!picked.isEmpty()) {
 				keyfileEdit->setText(picked);
-				syncRememberState();
+				syncRemember();
 			}
 		});
-		keyfileEdit->changes(
-		) | rpl::on_next(syncRememberState, keyfileEdit->lifetime());
-
-		const auto errorLabel = content->add(
-			object_ptr<Ui::FlatLabel>(content, QString(), st::boxLabel),
-			st::boxRowPadding);
-		errorLabel->hide();
-
-		box->setFocusCallback([=] { codeEdit->setFocusFast(); });
-		box->addLeftButton(rpl::single(u"Cancel"_q), [=] {
-			box->closeBox();
+		QObject::connect(keyfileEdit, &QLineEdit::textChanged, panel, syncRemember);
+		QObject::connect(cancelBtn, &QPushButton::clicked, this, [this] {
+			closeBox();
 		});
-		box->addButton(rpl::single(u"Encrypt"_q), [=] {
-			const auto c1 = codeEdit->getLastText();
-			const auto c2 = confirmEdit->getLastText();
+		QObject::connect(enableBtn, &QPushButton::clicked, this, [=] {
+			const auto c1 = codeEdit->text();
+			const auto c2 = confirmEdit->text();
 			if (c1.size() < kMinCodeLength) {
-				ShowErrorLabel(errorLabel, u"Min 4 characters."_q);
+				errorLabel->setText(u"Min 4 characters."_q);
+				errorLabel->show();
+				syncHeight();
 				return;
 			}
 			if (c1 != c2) {
-				ShowErrorLabel(errorLabel, u"Passwords do not match."_q);
+				errorLabel->setText(u"Passwords do not match."_q);
+				errorLabel->show();
+				syncHeight();
 				return;
 			}
 			QByteArray kfBytes;
 			QString kfErr;
-			if (!ReadKeyfileBytes(keyfileEdit->getLastText(), kfBytes, kfErr)) {
-				ShowErrorLabel(errorLabel, kfErr);
+			if (!ReadKeyfileBytes(keyfileEdit->text(), kfBytes, kfErr)) {
+				errorLabel->setText(kfErr);
+				errorLabel->show();
+				syncHeight();
 				return;
 			}
 			auto utf8 = c1.toUtf8();
@@ -833,51 +833,78 @@ void ShowSetupBox(std::shared_ptr<Ui::Show> show) {
 					? nullptr
 					: reinterpret_cast<const uint8_t*>(kfBytes.constData()),
 				static_cast<size_t>(kfBytes.size()),
-				rememberToggle->toggled() ? 1 : 0,
+				rememberCheck->isChecked() ? 1 : 0,
 				&migrated);
 			WipeByteArray(utf8);
 			WipeByteArray(kfBytes);
 			if (status != CLOVER_OK) {
-				ShowErrorLabel(
-					errorLabel,
+				errorLabel->setText(
 					u"Failed (%1)."_q.arg(static_cast<int>(status)));
+				errorLabel->show();
+				syncHeight();
 				return;
 			}
 			codeEdit->clear();
 			confirmEdit->clear();
-			box->closeBox();
+			closeBox();
 		});
-	}));
-}
 
-void ShowChangeCodeBox(std::shared_ptr<Ui::Show> show) {
-	if (!show || !show->valid()) {
-		return;
+		_panel = panel;
+		syncHeight();
+		panel->show();
+		codeEdit->setFocus();
 	}
-	show->show(Box([](not_null<Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"Change password / keyfile"_q));
-		const auto content = box->verticalLayout();
 
-		const auto oldEdit = AddPasswordRow(
-			content,
-			rpl::single(u"Current password"_q));
+	void resizeEvent(QResizeEvent *e) override {
+		Ui::BoxContent::resizeEvent(e);
+		if (_panel) {
+			_panel->setGeometry(rect());
+		}
+	}
+
+private:
+	QWidget *_panel = nullptr;
+};
+
+class VaultChangeCodeBox final : public Ui::BoxContent {
+public:
+	VaultChangeCodeBox(QWidget *) {
+	}
+
+protected:
+	void prepare() override {
+		setNoContentMargin(true);
+		auto *panel = new QWidget(this);
+		panel->setObjectName(QString::fromLatin1("vaultPanel"));
+		panel->setStyleSheet(QString::fromLatin1(VaultPanelStyleSheet()));
+
+		auto *layout = new QVBoxLayout(panel);
+		layout->setContentsMargins(20, 18, 20, 18);
+		layout->setSpacing(10);
+
+		auto *title = new QLabel(u"Change password / keyfile"_q, panel);
+		title->setObjectName(QString::fromLatin1("vaultTitle"));
+		layout->addWidget(title);
+
+		auto *oldEdit = new QLineEdit(panel);
+		oldEdit->setEchoMode(QLineEdit::Password);
+		oldEdit->setPlaceholderText(u"Current password"_q);
+		layout->addWidget(oldEdit);
 
 		const auto hadKeyfile = (clover_vault_requires_keyfile() != 0);
-		Ui::InputField *oldKfEdit = nullptr;
+		QLineEdit *oldKfEdit = nullptr;
 		if (hadKeyfile) {
-			oldKfEdit = content->add(
-				object_ptr<Ui::InputField>(
-					content,
-					st::defaultInputField,
-					rpl::single(u"Current keyfile path"_q)),
-				st::boxRowPadding);
-			const auto browseOldBtn = Settings::AddButtonWithIcon(
-				content,
-				rpl::single(u"Browse current keyfile..."_q),
-				st::settingsButtonNoIcon);
-			browseOldBtn->setClickedCallback([=] {
+			auto *oldKfRow = new QHBoxLayout();
+			oldKfRow->setSpacing(6);
+			oldKfEdit = new QLineEdit(panel);
+			oldKfEdit->setPlaceholderText(u"Current keyfile"_q);
+			auto *browseOldBtn = new QPushButton(u"Browse"_q, panel);
+			oldKfRow->addWidget(oldKfEdit);
+			oldKfRow->addWidget(browseOldBtn);
+			layout->addLayout(oldKfRow);
+			QObject::connect(browseOldBtn, &QPushButton::clicked, panel, [=] {
 				const auto picked = QFileDialog::getOpenFileName(
-					box.get(),
+					panel,
 					u"Select current keyfile"_q,
 					QString(),
 					u"CloverGram Keyfile (*.ckey);;All Files (*)"_q);
@@ -887,38 +914,58 @@ void ShowChangeCodeBox(std::shared_ptr<Ui::Show> show) {
 			});
 		}
 
-		const auto newEdit = AddPasswordRow(
-			content,
-			rpl::single(u"New password"_q));
-		const auto confirmEdit = AddPasswordRow(
-			content,
-			rpl::single(u"Repeat new password"_q));
-		const auto newKfEdit = content->add(
-			object_ptr<Ui::InputField>(
-				content,
-				st::defaultInputField,
-				rpl::single(u"New keyfile (optional)"_q)),
-			st::boxRowPadding);
+		auto *newEdit = new QLineEdit(panel);
+		newEdit->setEchoMode(QLineEdit::Password);
+		newEdit->setPlaceholderText(u"New password"_q);
+		layout->addWidget(newEdit);
 
-		Ui::AddSkip(content);
-		const auto genKfBtn = Settings::AddButtonWithIcon(
-			content,
-			rpl::single(u"New keyfile..."_q),
-			st::settingsButtonNoIcon);
-		const auto browseNewBtn = Settings::AddButtonWithIcon(
-			content,
-			rpl::single(u"Browse keyfile..."_q),
-			st::settingsButtonNoIcon);
+		auto *confirmEdit = new QLineEdit(panel);
+		confirmEdit->setEchoMode(QLineEdit::Password);
+		confirmEdit->setPlaceholderText(u"Repeat new password"_q);
+		layout->addWidget(confirmEdit);
 
-		genKfBtn->setClickedCallback([=] {
-			const auto created = GenerateNewKeyfile(box.get());
+		auto *newKfRow = new QHBoxLayout();
+		newKfRow->setSpacing(6);
+		auto *newKfEdit = new QLineEdit(panel);
+		newKfEdit->setPlaceholderText(u"New keyfile (optional)"_q);
+		auto *genKfBtn = new QPushButton(u"New"_q, panel);
+		auto *browseNewBtn = new QPushButton(u"Browse"_q, panel);
+		newKfRow->addWidget(newKfEdit);
+		newKfRow->addWidget(genKfBtn);
+		newKfRow->addWidget(browseNewBtn);
+		layout->addLayout(newKfRow);
+
+		auto *errorLabel = new QLabel(panel);
+		errorLabel->setObjectName(QString::fromLatin1("vaultErr"));
+		errorLabel->setWordWrap(true);
+		errorLabel->hide();
+		layout->addWidget(errorLabel);
+
+		auto *btnRow = new QHBoxLayout();
+		btnRow->setSpacing(8);
+		auto *cancelBtn = new QPushButton(u"Cancel"_q, panel);
+		auto *saveBtn = new QPushButton(u"Save"_q, panel);
+		saveBtn->setDefault(true);
+		btnRow->addWidget(cancelBtn);
+		btnRow->addStretch();
+		btnRow->addWidget(saveBtn);
+		layout->addLayout(btnRow);
+
+		const auto syncHeight = [this, panel, layout] {
+			layout->activate();
+			setDimensions(380, std::max(250, layout->sizeHint().height()), true);
+			panel->setGeometry(rect());
+		};
+
+		QObject::connect(genKfBtn, &QPushButton::clicked, panel, [=] {
+			const auto created = GenerateNewKeyfile(panel);
 			if (!created.isEmpty()) {
 				newKfEdit->setText(created);
 			}
 		});
-		browseNewBtn->setClickedCallback([=] {
+		QObject::connect(browseNewBtn, &QPushButton::clicked, panel, [=] {
 			const auto picked = QFileDialog::getOpenFileName(
-				box.get(),
+				panel,
 				u"Select new keyfile"_q,
 				QString(),
 				u"CloverGram Keyfile (*.ckey);;All Files (*)"_q);
@@ -926,45 +973,48 @@ void ShowChangeCodeBox(std::shared_ptr<Ui::Show> show) {
 				newKfEdit->setText(picked);
 			}
 		});
-
-		const auto errorLabel = content->add(
-			object_ptr<Ui::FlatLabel>(content, QString(), st::boxLabel),
-			st::boxRowPadding);
-		errorLabel->hide();
-
-		box->setFocusCallback([=] { oldEdit->setFocusFast(); });
-		box->addLeftButton(rpl::single(u"Cancel"_q), [=] {
-			box->closeBox();
+		QObject::connect(cancelBtn, &QPushButton::clicked, this, [this] {
+			closeBox();
 		});
-		box->addButton(rpl::single(u"Save"_q), [=] {
-			if (newEdit->getLastText().size() < kMinCodeLength) {
-				ShowErrorLabel(errorLabel, u"Min 4 characters."_q);
+		QObject::connect(saveBtn, &QPushButton::clicked, this, [=] {
+			if (newEdit->text().size() < kMinCodeLength) {
+				errorLabel->setText(u"Min 4 characters."_q);
+				errorLabel->show();
+				syncHeight();
 				return;
 			}
-			if (newEdit->getLastText() != confirmEdit->getLastText()) {
-				ShowErrorLabel(errorLabel, u"Passwords do not match."_q);
+			if (newEdit->text() != confirmEdit->text()) {
+				errorLabel->setText(u"Passwords do not match."_q);
+				errorLabel->show();
+				syncHeight();
 				return;
 			}
 			QByteArray oldKfBytes;
 			QByteArray newKfBytes;
 			QString kfErr;
 			if (hadKeyfile) {
-				if (!oldKfEdit || oldKfEdit->getLastText().trimmed().isEmpty()) {
-					ShowErrorLabel(errorLabel, u"Current keyfile required."_q);
+				if (!oldKfEdit || oldKfEdit->text().trimmed().isEmpty()) {
+					errorLabel->setText(u"Current keyfile required."_q);
+					errorLabel->show();
+					syncHeight();
 					return;
 				}
-				if (!ReadKeyfileBytes(oldKfEdit->getLastText(), oldKfBytes, kfErr)) {
-					ShowErrorLabel(errorLabel, kfErr);
+				if (!ReadKeyfileBytes(oldKfEdit->text(), oldKfBytes, kfErr)) {
+					errorLabel->setText(kfErr);
+					errorLabel->show();
+					syncHeight();
 					return;
 				}
 			}
-			if (!ReadKeyfileBytes(newKfEdit->getLastText(), newKfBytes, kfErr)) {
+			if (!ReadKeyfileBytes(newKfEdit->text(), newKfBytes, kfErr)) {
 				WipeByteArray(oldKfBytes);
-				ShowErrorLabel(errorLabel, kfErr);
+				errorLabel->setText(kfErr);
+				errorLabel->show();
+				syncHeight();
 				return;
 			}
-			auto oldBytes = oldEdit->getLastText().toUtf8();
-			auto newBytes = newEdit->getLastText().toUtf8();
+			auto oldBytes = oldEdit->text().toUtf8();
+			auto newBytes = newEdit->text().toUtf8();
 			const auto status = clover_vault_change_code_v2(
 				reinterpret_cast<const uint8_t*>(oldBytes.constData()),
 				static_cast<size_t>(oldBytes.size()),
@@ -983,23 +1033,139 @@ void ShowChangeCodeBox(std::shared_ptr<Ui::Show> show) {
 			WipeByteArray(oldKfBytes);
 			WipeByteArray(newKfBytes);
 			if (status == CLOVER_OK) {
-				box->closeBox();
+				closeBox();
 				return;
 			}
 			if (status == CLOVER_ERR_KEYFILE_REQUIRED) {
-				ShowErrorLabel(errorLabel, u"Current keyfile required."_q);
+				errorLabel->setText(u"Current keyfile required."_q);
 			} else if (status == CLOVER_ERR_RATE_LIMITED) {
-				ShowErrorLabel(errorLabel, u"Too many attempts."_q);
+				errorLabel->setText(u"Too many attempts."_q);
 			} else {
-				ShowErrorLabel(
-					errorLabel,
-					status == CLOVER_ERR_WRONG_CODE
-						? u"Wrong password or keyfile."_q
-						: u"Failed (%1)."_q.arg(static_cast<int>(status)));
+				errorLabel->setText(status == CLOVER_ERR_WRONG_CODE
+					? u"Wrong password or keyfile."_q
+					: u"Failed (%1)."_q.arg(static_cast<int>(status)));
+			}
+			errorLabel->show();
+			syncHeight();
+		});
+
+		_panel = panel;
+		syncHeight();
+		panel->show();
+		oldEdit->setFocus();
+	}
+
+	void resizeEvent(QResizeEvent *e) override {
+		Ui::BoxContent::resizeEvent(e);
+		if (_panel) {
+			_panel->setGeometry(rect());
+		}
+	}
+
+private:
+	QWidget *_panel = nullptr;
+};
+
+class VaultSettingsBox final : public Ui::BoxContent {
+public:
+	VaultSettingsBox(
+		QWidget *,
+		std::shared_ptr<Ui::Show> show,
+		std::function<void()> onRestart)
+	: _show(std::move(show))
+	, _onRestart(std::move(onRestart)) {
+	}
+
+protected:
+	void prepare() override {
+		setNoContentMargin(true);
+		auto *panel = new QWidget(this);
+		panel->setObjectName(QString::fromLatin1("vaultPanel"));
+		panel->setStyleSheet(QString::fromLatin1(VaultPanelStyleSheet()));
+
+		auto *layout = new QVBoxLayout(panel);
+		layout->setContentsMargins(20, 18, 20, 18);
+		layout->setSpacing(10);
+
+		auto *title = new QLabel(u"tdata Vault"_q, panel);
+		title->setObjectName(QString::fromLatin1("vaultTitle"));
+		layout->addWidget(title);
+
+		const auto hasKf = (clover_vault_requires_keyfile() != 0);
+		auto *rememberCheck = new QCheckBox(u"Remember on this PC"_q, panel);
+		rememberCheck->setChecked(clover_vault_get_remember_local() != 0);
+		rememberCheck->setEnabled(!hasKf);
+		layout->addWidget(rememberCheck);
+
+		auto *errLabel = new QLabel(panel);
+		errLabel->setObjectName(QString::fromLatin1("vaultErr"));
+		errLabel->setWordWrap(true);
+		errLabel->hide();
+		layout->addWidget(errLabel);
+
+		auto *changeBtn = new QPushButton(u"Change password / keyfile"_q, panel);
+		layout->addWidget(changeBtn);
+
+		auto *bottomRow = new QHBoxLayout();
+		bottomRow->setSpacing(8);
+		auto *lockBtn = new QPushButton(u"Restart & lock"_q, panel);
+		auto *closeBtn = new QPushButton(u"Close"_q, panel);
+		bottomRow->addWidget(lockBtn);
+		bottomRow->addStretch();
+		bottomRow->addWidget(closeBtn);
+		layout->addLayout(bottomRow);
+
+		const auto syncHeight = [this, panel, layout] {
+			layout->activate();
+			setDimensions(360, std::max(170, layout->sizeHint().height()), true);
+			panel->setGeometry(rect());
+		};
+
+		QObject::connect(rememberCheck, &QCheckBox::toggled, panel, [=](bool checked) {
+			const auto status = clover_vault_set_remember_local(checked ? 1 : 0);
+			if (status != CLOVER_OK) {
+				errLabel->setText(
+					u"Failed (%1)."_q.arg(static_cast<int>(status)));
+				errLabel->show();
+			} else {
+				errLabel->hide();
+			}
+			syncHeight();
+		});
+		QObject::connect(changeBtn, &QPushButton::clicked, this, [this] {
+			if (_show && _show->valid()) {
+				_show->show(Box<VaultChangeCodeBox>());
 			}
 		});
-	}));
-}
+		QObject::connect(lockBtn, &QPushButton::clicked, this, [this] {
+			clover_vault_lock();
+			auto cb = _onRestart;
+			closeBox();
+			if (cb) {
+				cb();
+			}
+		});
+		QObject::connect(closeBtn, &QPushButton::clicked, this, [this] {
+			closeBox();
+		});
+
+		_panel = panel;
+		syncHeight();
+		panel->show();
+	}
+
+	void resizeEvent(QResizeEvent *e) override {
+		Ui::BoxContent::resizeEvent(e);
+		if (_panel) {
+			_panel->setGeometry(rect());
+		}
+	}
+
+private:
+	std::shared_ptr<Ui::Show> _show;
+	std::function<void()> _onRestart;
+	QWidget *_panel = nullptr;
+};
 
 void ShowVaultSettingsDialog(
 		std::shared_ptr<Ui::Show> show,
@@ -1009,64 +1175,10 @@ void ShowVaultSettingsDialog(
 		return;
 	}
 	if (clover_vault_exists() == 0) {
-		ShowSetupBox(show);
+		show->show(Box<VaultSetupBox>());
 		return;
 	}
-
-	show->show(Box([=](not_null<Ui::GenericBox*> box) {
-		box->setTitle(rpl::single(u"tdata Vault"_q));
-		const auto content = box->verticalLayout();
-
-		const auto hasKf = (clover_vault_requires_keyfile() != 0);
-		const auto rememberToggle = Settings::AddButtonWithIcon(
-			content,
-			rpl::single(u"Remember on this PC"_q),
-			st::settingsButtonNoIcon
-		)->toggleOn(rpl::single(clover_vault_get_remember_local() != 0));
-		rememberToggle->setDisabled(hasKf);
-
-		const auto changeBtn = Settings::AddButtonWithIcon(
-			content,
-			rpl::single(u"Change password / keyfile"_q),
-			st::settingsButtonNoIcon);
-
-		const auto errLabel = content->add(
-			object_ptr<Ui::FlatLabel>(content, QString(), st::boxLabel),
-			st::boxRowPadding);
-		errLabel->hide();
-
-		rememberToggle->toggledChanges(
-		) | rpl::on_next([=](bool checked) {
-			if (hasKf) {
-				return;
-			}
-			const auto status = clover_vault_set_remember_local(checked ? 1 : 0);
-			if (status != CLOVER_OK) {
-				ShowErrorLabel(
-					errLabel,
-					u"Failed (%1)."_q.arg(static_cast<int>(status)));
-			} else {
-				errLabel->hide();
-			}
-		}, rememberToggle->lifetime());
-
-		changeBtn->setClickedCallback([=] {
-			ShowChangeCodeBox(show);
-		});
-
-		Ui::AddSkip(content);
-
-		box->addLeftButton(rpl::single(u"Restart & lock"_q), [=] {
-			clover_vault_lock();
-			box->closeBox();
-			if (onRestart) {
-				onRestart();
-			}
-		});
-		box->addButton(rpl::single(u"Close"_q), [=] {
-			box->closeBox();
-		});
-	}));
+	show->show(Box<VaultSettingsBox>(show, onRestart));
 }
 
 } // namespace HoursGram::Vault
