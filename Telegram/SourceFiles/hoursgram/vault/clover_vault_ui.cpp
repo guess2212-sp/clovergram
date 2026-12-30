@@ -4,12 +4,14 @@ License: GPL-3.0-or-later
 */
 #include "hoursgram/vault/clover_vault_ui.h"
 
+#include "ayu/data/ayu_database.h"
 #include "clover_filters.h"
 #include "settings.h"
 #include "ui/layers/box_content.h"
 #include "ui/layers/show.h"
 
 #include <QtCore/QFile>
+#include <QtCore/QSaveFile>
 #include <QtCore/QString>
 #include <QtCore/QTimer>
 #include <QtGui/QResizeEvent>
@@ -680,6 +682,130 @@ bool EnsureUnlockedOnStartup() {
 	return true;
 }
 
+bool UnlockDatabaseFile() {
+	EnsureInitialized();
+	const auto working = cWorkingDir();
+	if (working.isEmpty()) {
+		return true;
+	}
+	const auto dbPath = working + u"tdata/ayudata.db"_q;
+	const auto encPath = dbPath + u".clv"_q;
+	if (!QFile::exists(encPath)) {
+		return true;
+	}
+	if (!Exists() || !IsUnlocked()) {
+		return false;
+	}
+	QFile enc(encPath);
+	if (!enc.open(QIODevice::ReadOnly)) {
+		return false;
+	}
+	const auto raw = enc.readAll();
+	enc.close();
+	if (raw.size() < 8 + static_cast<qsizetype>(kClvOverhead)
+		|| !raw.startsWith("CLV!")) {
+		return false;
+	}
+	const auto version = qint32(
+		(quint8(raw[4]))
+		| (quint8(raw[5]) << 8)
+		| (quint8(raw[6]) << 16)
+		| (quint8(raw[7]) << 24));
+	QByteArray plain;
+	if (!OpenPayload(version, raw.mid(8), plain)) {
+		return false;
+	}
+	QFile::remove(dbPath + u"-wal"_q);
+	QFile::remove(dbPath + u"-shm"_q);
+	QFile::remove(dbPath + u"-journal"_q);
+	QSaveFile out(dbPath);
+	if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+		return false;
+	}
+	if (out.write(plain) != plain.size() || !out.commit()) {
+		return false;
+	}
+	WipeByteArray(plain);
+	return true;
+}
+
+bool LockDatabaseFile() {
+	EnsureInitialized();
+	if (!Exists() || !IsUnlocked()) {
+		return false;
+	}
+	const auto working = cWorkingDir();
+	if (working.isEmpty()) {
+		return false;
+	}
+	const auto dbPath = working + u"tdata/ayudata.db"_q;
+	const auto encPath = dbPath + u".clv"_q;
+	if (!QFile::exists(dbPath)) {
+		return true;
+	}
+	QFile f(dbPath);
+	if (!f.open(QIODevice::ReadOnly)) {
+		return false;
+	}
+	auto plain = f.readAll();
+	f.close();
+	if (plain.isEmpty()) {
+		return true;
+	}
+	constexpr auto kDbClvVersion = qint32(1);
+	QByteArray sealed;
+	if (!SealPayload(kDbClvVersion, plain, sealed)) {
+		WipeByteArray(plain);
+		return false;
+	}
+	QByteArray verify;
+	if (!OpenPayload(kDbClvVersion, sealed, verify) || verify.size() != plain.size()) {
+		WipeByteArray(plain);
+		WipeByteArray(verify);
+		return false;
+	}
+	WipeByteArray(verify);
+
+	QByteArray header;
+	header.reserve(8 + sealed.size());
+	header.append("CLV!", 4);
+	header.append(char(kDbClvVersion & 0xff));
+	header.append(char((kDbClvVersion >> 8) & 0xff));
+	header.append(char((kDbClvVersion >> 16) & 0xff));
+	header.append(char((kDbClvVersion >> 24) & 0xff));
+	header.append(sealed);
+
+	QSaveFile out(encPath);
+	if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)
+		|| out.write(header) != header.size()
+		|| !out.commit()) {
+		WipeByteArray(plain);
+		return false;
+	}
+	WipeByteArray(plain);
+
+	// Zero-overwrite plaintext SQLite file before deleting.
+	QFile wipe(dbPath);
+	if (wipe.open(QIODevice::ReadWrite)) {
+		const auto total = wipe.size();
+		QByteArray zeros(64 * 1024, '\0');
+		qint64 pos = 0;
+		while (pos < total) {
+			const auto chunk = std::min<qint64>(zeros.size(), total - pos);
+			if (wipe.write(zeros.constData(), chunk) <= 0) {
+				break;
+			}
+			pos += chunk;
+		}
+		wipe.flush();
+		wipe.close();
+	}
+	QFile::remove(dbPath + u"-wal"_q);
+	QFile::remove(dbPath + u"-shm"_q);
+	QFile::remove(dbPath + u"-journal"_q);
+	return QFile::remove(dbPath);
+}
+
 const char *VaultPanelStyleSheet() {
 	return
 		"#vaultPanel { background-color: #1c1c1e; color: #e5e5e7; }"
@@ -1303,6 +1429,7 @@ protected:
 			}
 		});
 		QObject::connect(lockBtn, &QPushButton::clicked, this, [this] {
+			AyuDatabase::closeForVault();
 			clover_vault_lock();
 			auto cb = _onRestart;
 			closeBox();

@@ -15,6 +15,8 @@ License: GPL-3.0-or-later
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
+#include <QtCore/QHash>
+#include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
 #include <QtCore/QMimeData>
@@ -66,8 +68,34 @@ constexpr auto kMaxUploadLimit = qint64(650) * 1024 * 1024;
 constexpr auto kPollIntervalMs = 3500;
 constexpr auto kMaxPollAttempts = 40;
 constexpr auto kHashChunkBytes = qint64(4) * 1024 * 1024;
+constexpr auto kCacheTtlSecs = qint64(7) * 24 * 60 * 60;
 constexpr auto kPanelWidth = 920;
 constexpr auto kPanelHeight = 620;
+
+[[nodiscard]] QString CachePath() {
+	const auto working = cWorkingDir();
+	if (working.isEmpty()) {
+		return QString();
+	}
+	return working + u"tdata/clover_vt_cache.json"_q;
+}
+
+[[nodiscard]] QString VtUrlId(const QString &url) {
+	return QString::fromLatin1(
+		url.trimmed().toUtf8().toBase64(
+			QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+}
+
+[[nodiscard]] QString PathFingerprint(const QString &path) {
+	const QFileInfo fi(path);
+	if (!fi.exists() || !fi.isFile()) {
+		return QString();
+	}
+	return u"%1|%2|%3"_q
+		.arg(fi.absoluteFilePath())
+		.arg(fi.size())
+		.arg(fi.lastModified().toMSecsSinceEpoch());
+}
 
 [[nodiscard]] QString ConfigPath() {
 	const auto working = cWorkingDir();
@@ -320,6 +348,7 @@ public:
 
 	void startFileScan(const QString &filePath, const QString &displayName);
 	void startBytesScan(const QByteArray &data, const QString &displayName);
+	void startUrlScan(const QString &url);
 	void focusApiKey();
 
 protected:
@@ -334,12 +363,16 @@ private:
 	void beginIncrementalHash(const QString &filePath, const QString &displayName);
 	void stepIncrementalHash();
 	void startHashLookup();
+	void startUrlLookup();
 	void beginUpload();
+	void beginUrlSubmit();
 	void postMultipart(const QString &uploadUrl);
 	void startAnalysisPolling();
 	void pollAnalysisOnce();
 	void triggerReanalyze();
 	void renderReport(const ScanReport &report, bool finalState);
+	void cacheCurrentReport(const ScanReport &report);
+	[[nodiscard]] bool tryShowCached(const QString &cacheKey);
 	void applyEngineFilter();
 	void updateStatsUi(const ScanReport &r);
 	[[nodiscard]] QString currentApiKey() const;
@@ -363,6 +396,9 @@ private:
 	QString _displayName;
 	qint64 _fileSize = 0;
 	QString _sha256;
+	QString _scanUrl;
+	QString _urlId;
+	bool _isUrlScan = false;
 	QString _analysisId;
 	int _pollCount = 0;
 	Stage _stage = Stage::Idle;
@@ -630,19 +666,30 @@ void ScannerPanel::buildUi() {
 	repLayout->addWidget(summaryCard);
 
 	connect(_uploadBtn, &QPushButton::clicked, this, [this] {
-		beginUpload();
+		if (_isUrlScan) {
+			beginUrlSubmit();
+		} else {
+			beginUpload();
+		}
 	});
 	connect(_reanalyzeBtn, &QPushButton::clicked, this, [this] {
 		triggerReanalyze();
 	});
 	connect(_copyHashBtn, &QPushButton::clicked, this, [this] {
-		if (auto *cb = QGuiApplication::clipboard(); cb && !_sha256.isEmpty()) {
-			cb->setText(_sha256);
+		if (auto *cb = QGuiApplication::clipboard()) {
+			const auto val = _isUrlScan ? _scanUrl : _sha256;
+			if (!val.isEmpty()) {
+				cb->setText(val);
+			}
 		}
 	});
 	connect(_copyLinkBtn, &QPushButton::clicked, this, [this] {
-		if (auto *cb = QGuiApplication::clipboard(); cb && !_sha256.isEmpty()) {
-			cb->setText(u"https://www.virustotal.com/gui/file/%1"_q.arg(_sha256));
+		if (auto *cb = QGuiApplication::clipboard()) {
+			if (_isUrlScan && !_urlId.isEmpty()) {
+				cb->setText(u"https://www.virustotal.com/gui/url/%1"_q.arg(_urlId));
+			} else if (!_sha256.isEmpty()) {
+				cb->setText(u"https://www.virustotal.com/gui/file/%1"_q.arg(_sha256));
+			}
 		}
 	});
 
@@ -788,6 +835,9 @@ void ScannerPanel::startFileScan(
 		const QString &filePath,
 		const QString &displayName) {
 	abortActive();
+	_isUrlScan = false;
+	_scanUrl.clear();
+	_urlId.clear();
 	_filePath = filePath;
 	_bytes.clear();
 	_displayName = displayName.isEmpty() ? QFileInfo(filePath).fileName() : displayName;
@@ -796,9 +846,11 @@ void ScannerPanel::startFileScan(
 	_hasReport = false;
 	_lastReport = {};
 	_table->setRowCount(0);
+	_uploadBtn->setText(u"Upload"_q);
 	_uploadBtn->hide();
 	_reanalyzeBtn->hide();
 	_copyLinkBtn->hide();
+	_copyHashBtn->setText(u"Copy SHA-256"_q);
 
 	_emptyPane->hide();
 	_reportPane->show();
@@ -821,6 +873,9 @@ void ScannerPanel::startBytesScan(
 		const QByteArray &data,
 		const QString &displayName) {
 	abortActive();
+	_isUrlScan = false;
+	_scanUrl.clear();
+	_urlId.clear();
 	_filePath.clear();
 	_bytes = data;
 	_displayName = displayName.isEmpty() ? u"file.bin"_q : displayName;
@@ -830,9 +885,11 @@ void ScannerPanel::startBytesScan(
 	_hasReport = false;
 	_lastReport = {};
 	_table->setRowCount(0);
+	_uploadBtn->setText(u"Upload"_q);
 	_uploadBtn->hide();
 	_reanalyzeBtn->hide();
 	_copyLinkBtn->hide();
+	_copyHashBtn->setText(u"Copy SHA-256"_q);
 
 	_emptyPane->hide();
 	_reportPane->show();
@@ -850,7 +907,50 @@ void ScannerPanel::startBytesScan(
 	_sha256 = QString::fromLatin1(
 		QCryptographicHash::hash(_bytes, QCryptographicHash::Sha256).toHex());
 	_hashesLabel->setText(u"SHA-256: %1"_q.arg(_sha256));
+	if (tryShowCached(_sha256)) {
+		return;
+	}
 	startHashLookup();
+}
+
+void ScannerPanel::startUrlScan(const QString &url) {
+	abortActive();
+	_isUrlScan = true;
+	_scanUrl = url.trimmed();
+	_urlId = VtUrlId(_scanUrl);
+	_filePath.clear();
+	_bytes.clear();
+	_fileSize = 0;
+	_displayName = _scanUrl;
+	_sha256.clear();
+	_analysisId.clear();
+	_hasReport = false;
+	_lastReport = {};
+	_table->setRowCount(0);
+	_uploadBtn->setText(u"Scan URL"_q);
+	_uploadBtn->hide();
+	_reanalyzeBtn->hide();
+	_copyLinkBtn->hide();
+	_copyHashBtn->setText(u"Copy URL"_q);
+
+	_emptyPane->hide();
+	_reportPane->show();
+	_ring->setScore(0, 0, true);
+	_verdictLabel->setObjectName(QString::fromLatin1("vtVerdict"));
+	_verdictLabel->style()->unpolish(_verdictLabel);
+	_verdictLabel->style()->polish(_verdictLabel);
+	_verdictLabel->setText(u"Checking..."_q);
+	_fileMetaLabel->setText(u"URL"_q);
+	_hashesLabel->setText(_scanUrl);
+
+	if (!ensureKeySaved()) {
+		_verdictLabel->setText(u"API key required"_q);
+		return;
+	}
+	if (tryShowCached(u"url:%1"_q.arg(_urlId))) {
+		return;
+	}
+	startUrlLookup();
 }
 
 void ScannerPanel::beginIncrementalHash(
@@ -906,7 +1006,9 @@ void ScannerPanel::stepIncrementalHash() {
 		_hasher.reset();
 		_hashBuffer.clear();
 		_hashesLabel->setText(u"SHA-256: %1"_q.arg(_sha256));
-		startHashLookup();
+		if (!tryShowCached(_sha256)) {
+			startHashLookup();
+		}
 	}
 }
 
@@ -951,8 +1053,106 @@ void ScannerPanel::startHashLookup() {
 			attrs.value(u"last_analysis_stats"_q).toObject(),
 			attrs.value(u"last_analysis_results"_q).toObject(),
 			attrs);
+		cacheCurrentReport(report);
 		renderReport(report, true);
 		setStage(Stage::Done, u"Done"_q);
+	});
+}
+
+void ScannerPanel::startUrlLookup() {
+	setStage(Stage::Lookup, u"Checking URL..."_q);
+	_verdictLabel->setText(u"Checking..."_q);
+	_uploadBtn->hide();
+	_reanalyzeBtn->hide();
+
+	const auto url = QString::fromLatin1(kVtApiBase) + u"/urls/"_q + _urlId;
+	auto *reply = _net->get(MakeVtRequest(url, currentApiKey()));
+	_activeReply = reply;
+	connect(reply, &QNetworkReply::finished, this, [this, reply] {
+		reply->deleteLater();
+		if (_activeReply == reply) {
+			_activeReply = nullptr;
+		}
+		if (reply->error() == QNetworkReply::OperationCanceledError) {
+			return;
+		}
+		const auto code = reply->attribute(
+			QNetworkRequest::HttpStatusCodeAttribute).toInt();
+		const auto body = reply->readAll();
+		if (code == 404) {
+			setStage(Stage::NotFound, u"Not found."_q);
+			_ring->setScore(0, 0, false);
+			_verdictLabel->setText(u"Not found"_q);
+			_uploadBtn->setEnabled(true);
+			_uploadBtn->show();
+			return;
+		}
+		if (reply->error() != QNetworkReply::NoError || code != 200) {
+			const auto msg = DescribeHttpError(code, reply, body);
+			setStage(Stage::Error, msg);
+			_ring->setScore(0, 0, false);
+			_verdictLabel->setText(msg);
+			return;
+		}
+		const auto data = QJsonDocument::fromJson(body).object().value(u"data"_q).toObject();
+		const auto attrs = data.value(u"attributes"_q).toObject();
+		auto report = ParseReport(
+			attrs.value(u"last_analysis_stats"_q).toObject(),
+			attrs.value(u"last_analysis_results"_q).toObject(),
+			attrs);
+		cacheCurrentReport(report);
+		renderReport(report, true);
+		setStage(Stage::Done, u"Done"_q);
+	});
+}
+
+void ScannerPanel::beginUrlSubmit() {
+	if (!ensureKeySaved()) {
+		return;
+	}
+	_uploadBtn->setEnabled(false);
+	_uploadBtn->hide();
+	_ring->setScore(0, 0, true);
+	setStage(Stage::Uploading, u"Submitting URL..."_q);
+	auto req = MakeVtRequest(
+		QString::fromLatin1(kVtApiBase) + u"/urls"_q,
+		currentApiKey());
+	req.setHeader(
+		QNetworkRequest::ContentTypeHeader,
+		u"application/x-www-form-urlencoded"_q);
+	const auto form = QByteArray("url=") + QUrl::toPercentEncoding(_scanUrl);
+	auto *reply = _net->post(req, form);
+	_activeReply = reply;
+	connect(reply, &QNetworkReply::finished, this, [this, reply] {
+		reply->deleteLater();
+		if (_activeReply == reply) {
+			_activeReply = nullptr;
+		}
+		if (reply->error() == QNetworkReply::OperationCanceledError) {
+			return;
+		}
+		const auto code = reply->attribute(
+			QNetworkRequest::HttpStatusCodeAttribute).toInt();
+		const auto body = reply->readAll();
+		if (reply->error() != QNetworkReply::NoError || code != 200) {
+			const auto msg = DescribeHttpError(code, reply, body);
+			setStage(Stage::Error, msg);
+			_uploadBtn->setEnabled(true);
+			_uploadBtn->show();
+			return;
+		}
+		const auto id = QJsonDocument::fromJson(body)
+			.object()
+			.value(u"data"_q)
+			.toObject()
+			.value(u"id"_q)
+			.toString();
+		if (id.isEmpty()) {
+			setStage(Stage::Error, u"Unexpected response."_q);
+			return;
+		}
+		_analysisId = id;
+		startAnalysisPolling();
 	});
 }
 
@@ -1096,14 +1296,15 @@ void ScannerPanel::postMultipart(const QString &uploadUrl) {
 }
 
 void ScannerPanel::triggerReanalyze() {
-	if (_sha256.isEmpty() || !ensureKeySaved()) {
+	const auto id = _isUrlScan ? _urlId : _sha256;
+	if (id.isEmpty() || !ensureKeySaved()) {
 		return;
 	}
 	_reanalyzeBtn->setEnabled(false);
 	setStage(Stage::Lookup, u"Reanalyzing..."_q);
 	const auto url = QString::fromLatin1(kVtApiBase)
-		+ u"/files/"_q
-		+ _sha256
+		+ (_isUrlScan ? u"/urls/"_q : u"/files/"_q)
+		+ id
 		+ u"/analyse"_q;
 	auto *reply = _net->post(MakeVtRequest(url, currentApiKey()), QByteArray());
 	_activeReply = reply;
@@ -1196,6 +1397,7 @@ void ScannerPanel::pollAnalysisOnce() {
 		}
 		if (completed) {
 			_elapsedTimer->stop();
+			cacheCurrentReport(report);
 			setStage(Stage::Done, u"Done (%1s)"_q.arg(_clock.elapsed() / 1000));
 			return;
 		}
@@ -1429,7 +1631,184 @@ ScannerPanel *EnsureEmbeddedPanel(std::shared_ptr<Ui::Show> show) {
 	return weak ? weak->panel() : nullptr;
 }
 
+struct VtCacheStore {
+	bool loaded = false;
+	QString loadedDir;
+	QJsonObject entries;
+	QHash<QString, QString> pathToHash;
+};
+
+VtCacheStore &CacheStore() {
+	static VtCacheStore store;
+	return store;
+}
+
+void EnsureCacheLoaded() {
+	auto &s = CacheStore();
+	const auto dir = cWorkingDir();
+	if (s.loaded && s.loadedDir == dir) {
+		return;
+	}
+	s.loaded = true;
+	s.loadedDir = dir;
+	s.entries = {};
+	s.pathToHash.clear();
+	const auto path = CachePath();
+	if (path.isEmpty()) {
+		return;
+	}
+	QFile f(path);
+	if (!f.open(QIODevice::ReadOnly)) {
+		return;
+	}
+	const auto doc = QJsonDocument::fromJson(f.readAll());
+	if (doc.isObject()) {
+		s.entries = doc.object();
+	}
+}
+
+void SaveCacheStore() {
+	const auto path = CachePath();
+	if (path.isEmpty()) {
+		return;
+	}
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	QSaveFile f(path);
+	if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+		return;
+	}
+	const auto bytes = QJsonDocument(CacheStore().entries).toJson(QJsonDocument::Compact);
+	if (f.write(bytes) == bytes.size()) {
+		f.commit();
+	}
+}
+
+[[nodiscard]] QJsonObject SerializeReport(const ScanReport &r) {
+	QJsonObject o;
+	o.insert(u"malicious"_q, r.malicious);
+	o.insert(u"suspicious"_q, r.suspicious);
+	o.insert(u"undetected"_q, r.undetected);
+	o.insert(u"harmless"_q, r.harmless);
+	o.insert(u"timeout"_q, r.timeout);
+	o.insert(u"total"_q, r.total);
+	o.insert(u"file_type"_q, r.fileType);
+	o.insert(u"md5"_q, r.md5);
+	o.insert(u"sha1"_q, r.sha1);
+	o.insert(u"sha256"_q, r.sha256);
+	o.insert(u"date"_q, r.analysisDate);
+	o.insert(u"cached_at"_q, QDateTime::currentSecsSinceEpoch());
+	QJsonArray arr;
+	for (const auto &e : r.engines) {
+		arr.append(QJsonArray{ e.vendor, e.category, e.result });
+	}
+	o.insert(u"engines"_q, arr);
+	return o;
+}
+
+[[nodiscard]] ScanReport DeserializeReport(const QJsonObject &o) {
+	ScanReport r;
+	r.malicious = o.value(u"malicious"_q).toInt();
+	r.suspicious = o.value(u"suspicious"_q).toInt();
+	r.undetected = o.value(u"undetected"_q).toInt();
+	r.harmless = o.value(u"harmless"_q).toInt();
+	r.timeout = o.value(u"timeout"_q).toInt();
+	r.total = o.value(u"total"_q).toInt();
+	r.fileType = o.value(u"file_type"_q).toString();
+	r.md5 = o.value(u"md5"_q).toString();
+	r.sha1 = o.value(u"sha1"_q).toString();
+	r.sha256 = o.value(u"sha256"_q).toString();
+	r.analysisDate = o.value(u"date"_q).toInteger();
+	for (const auto &v : o.value(u"engines"_q).toArray()) {
+		const auto a = v.toArray();
+		if (a.size() == 3) {
+			const auto cat = a[1].toString();
+			r.engines.push_back({
+				.vendor = a[0].toString(),
+				.category = cat,
+				.result = a[2].toString(),
+				.sortRank = CategorySortRank(cat),
+			});
+		}
+	}
+	return r;
+}
+
+[[nodiscard]] QString VerdictBadgeForKey(const QString &key) {
+	EnsureCacheLoaded();
+	const auto obj = CacheStore().entries.value(key).toObject();
+	if (obj.isEmpty()) {
+		return QString();
+	}
+	const auto cachedAt = obj.value(u"cached_at"_q).toInteger();
+	if (QDateTime::currentSecsSinceEpoch() - cachedAt > kCacheTtlSecs) {
+		return QString();
+	}
+	const auto total = obj.value(u"total"_q).toInt();
+	if (total <= 0) {
+		return QString();
+	}
+	return u"%1/%2"_q.arg(obj.value(u"malicious"_q).toInt()).arg(total);
+}
+
+void ScannerPanel::cacheCurrentReport(const ScanReport &report) {
+	EnsureCacheLoaded();
+	const auto key = _isUrlScan ? u"url:%1"_q.arg(_urlId) : _sha256;
+	if (key.isEmpty()) {
+		return;
+	}
+	CacheStore().entries.insert(key, SerializeReport(report));
+	if (!_isUrlScan && !_filePath.isEmpty() && !_sha256.isEmpty()) {
+		const auto fp = PathFingerprint(_filePath);
+		if (!fp.isEmpty()) {
+			CacheStore().pathToHash.insert(fp, _sha256);
+		}
+	}
+	SaveCacheStore();
+}
+
+bool ScannerPanel::tryShowCached(const QString &cacheKey) {
+	EnsureCacheLoaded();
+	const auto obj = CacheStore().entries.value(cacheKey).toObject();
+	if (obj.isEmpty()) {
+		return false;
+	}
+	const auto cachedAt = obj.value(u"cached_at"_q).toInteger();
+	if (QDateTime::currentSecsSinceEpoch() - cachedAt > kCacheTtlSecs) {
+		return false;
+	}
+	const auto report = DeserializeReport(obj);
+	if (report.total <= 0) {
+		return false;
+	}
+	if (!_isUrlScan && !_filePath.isEmpty() && !_sha256.isEmpty()) {
+		const auto fp = PathFingerprint(_filePath);
+		if (!fp.isEmpty()) {
+			CacheStore().pathToHash.insert(fp, _sha256);
+		}
+	}
+	renderReport(report, true);
+	setStage(Stage::Done, u"Cached"_q);
+	return true;
+}
+
 } // namespace
+
+QString CachedVerdictForFile(const QString &filePath) {
+	EnsureCacheLoaded();
+	const auto fp = PathFingerprint(filePath);
+	if (fp.isEmpty()) {
+		return QString();
+	}
+	const auto hash = CacheStore().pathToHash.value(fp);
+	return hash.isEmpty() ? QString() : VerdictBadgeForKey(hash);
+}
+
+QString CachedVerdictForUrl(const QString &url) {
+	if (url.trimmed().isEmpty()) {
+		return QString();
+	}
+	return VerdictBadgeForKey(u"url:%1"_q.arg(VtUrlId(url)));
+}
 
 QString LoadApiKey() {
 	const auto path = ConfigPath();
@@ -1496,6 +1875,12 @@ void ScanBytes(
 		const QString &displayName) {
 	if (auto *panel = EnsureEmbeddedPanel(show)) {
 		panel->startBytesScan(data, displayName);
+	}
+}
+
+void ScanUrl(std::shared_ptr<Ui::Show> show, const QString &url) {
+	if (auto *panel = EnsureEmbeddedPanel(show)) {
+		panel->startUrlScan(url);
 	}
 }
 

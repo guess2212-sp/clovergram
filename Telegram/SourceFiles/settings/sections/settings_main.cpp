@@ -109,6 +109,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/ui/settings/settings_other.h"
 #include "hoursgram/music/music_window.h"
 #include "hoursgram/code/hm_code.h"
+#include "hoursgram/updater/clover_updater.h"
 #include "hoursgram/vault/clover_vault_ui.h"
 #include "hoursgram/virustotal/clover_virustotal.h"
 #include "styles/style_ayu_icons.h"
@@ -562,6 +563,17 @@ void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 		},
 		.keywords = { u"vault"_q, u"tdata"_q, u"encrypt"_q, u"password"_q, u"rust"_q },
 	});
+	builder.addButton({
+		.id = u"clovergram/updates"_q,
+		.title = HoursGramLabel(u"Updates"_q, u"Обновления"_q),
+		.icon = HoursGramIcon(st::hoursgramIconAdvanced),
+		.onClick = [=] {
+			if (controller) {
+				HoursGram::Updater::ShowUpdaterDialog(controller->uiShow());
+			}
+		},
+		.keywords = { u"update"_q, u"updater"_q, u"release"_q, u"github"_q },
+	});
 
 	addGroup(u"Chats and look"_q, u"Чаты и оформление"_q);
 	builder.addSectionButton({
@@ -722,6 +734,17 @@ void BuildSectionButtons(SectionBuilder &builder) {
 			}
 		},
 		.keywords = { u"vault"_q, u"tdata"_q, u"encrypt"_q, u"password"_q, u"rust"_q },
+	});
+	builder.addButton({
+		.id = u"clovergram/updates"_q,
+		.title = HoursGramLabel(u"Updates"_q, u"Обновления"_q),
+		.icon = { &st::menuIconRestore },
+		.onClick = [=] {
+			if (controller) {
+				HoursGram::Updater::ShowUpdaterDialog(controller->uiShow());
+			}
+		},
+		.keywords = { u"update"_q, u"updater"_q, u"release"_q, u"github"_q },
 	});
 	builder.addButton({
 		.id = u"clovergram/virustotal"_q,

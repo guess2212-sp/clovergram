@@ -1115,7 +1115,7 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 		|| (isOnline && gotOtherOffline)) {
 		api().request(base::take(_onlineRequest)).cancel();
 
-		_lastWasOnline = isOnlineOrig;
+		_lastWasOnline = isOnline;
 		_lastSetOnline = ms;
 		if (!Core::Quitting()) {
 			_onlineRequest = api().request(MTPaccount_UpdateStatus(
@@ -2241,6 +2241,12 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 			} else if (d.vstatus().type() == mtpc_userStatusOnline) {
 				cSetOtherOnline(
 					d.vstatus().c_userStatusOnline().vexpires().v);
+				const auto &ghost = AyuSettings::ghost(_session);
+				if (!ghost.sendOnlinePackets()) {
+					api().request(MTPaccount_UpdateStatus(
+						MTP_bool(true)
+					)).send();
+				}
 				AyuWorker::markAsOnline(_session);
 			}
 		}

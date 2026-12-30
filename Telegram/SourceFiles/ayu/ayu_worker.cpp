@@ -22,6 +22,7 @@ namespace AyuWorker {
 void runOnce();
 
 std::unordered_map<ID, bool> state;
+std::unordered_map<ID, crl::time> lastForcedOffline;
 
 base::Timer &workerTimer() {
 	static base::Timer timer([] {
@@ -31,7 +32,16 @@ base::Timer &workerTimer() {
 }
 
 void markAsOnline(not_null<Main::Session*> session) {
-	state[session->userId().bare] = true;
+	const auto id = session->userId().bare;
+	state[id] = true;
+	const auto &ghost = AyuSettings::ghost(session);
+	if (!ghost.sendOnlinePackets() || ghost.sendOfflinePacketAfterOnline()) {
+		session->api().request(MTPaccount_UpdateStatus(
+			MTP_bool(true)
+		)).send();
+		state[id] = false;
+		lastForcedOffline[id] = crl::now();
+	}
 	workerTimer().cancel();
 	workerTimer().callEach(3000);
 }
@@ -55,6 +65,7 @@ void runOnce() {
 	}
 
 	const auto t = base::unixtime::now();
+	const auto now = crl::now();
 
 	for (const auto &[index, account] : Core::App().domain().accounts()) {
 		if (account) {
@@ -65,17 +76,23 @@ void runOnce() {
 				}
 
 				const auto &ghost = AyuSettings::ghost(session);
-				if (!ghost.sendOfflinePacketAfterOnline()) {
+				const auto alwaysOffline = !ghost.sendOnlinePackets();
+				if (!alwaysOffline && !ghost.sendOfflinePacketAfterOnline()) {
 					continue;
 				}
 
-				if (state[id] || session->user()->lastseen().isOnline(t)) {
+				const auto periodicDue = alwaysOffline
+					&& (!lastForcedOffline.contains(id)
+						|| (now - lastForcedOffline[id]) >= 15000);
+
+				if (state[id] || session->user()->lastseen().isOnline(t) || periodicDue) {
 					session->api().request(MTPaccount_UpdateStatus(
 						MTP_bool(true)
 					)).send();
 					state[id] = false;
+					lastForcedOffline[id] = now;
 
-					DEBUG_LOG(("[HorusGram] Sent offline for account with id %1").arg(id));
+					DEBUG_LOG(("[CloverGram] Sent offline for account with id %1").arg(id));
 				}
 			}
 		}

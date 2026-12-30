@@ -312,6 +312,7 @@ void Application::closeAdditionalWindows() {
 }
 
 Application::~Application() {
+	AyuDatabase::closeForVault();
 	HoursGram::Proxy::StopWsProxy();
 
 	if (_savedWindows) {
@@ -1060,6 +1061,7 @@ void Application::startLocalStorage() {
 	if (!HoursGram::Vault::EnsureUnlockedOnStartup()) {
 		std::exit(0);
 	}
+	(void)HoursGram::Vault::UnlockDatabaseFile();
 	Ui::GL::DetectLastCheckCrash();
 	Local::start();
 	_saveSettingsTimer.emplace([=] { saveSettings(); });

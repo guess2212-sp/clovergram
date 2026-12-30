@@ -1532,6 +1532,8 @@ PRIVATE
     hoursgram/customization/video_background.h
     hoursgram/filters/clover_filters_bridge.cpp
     hoursgram/filters/clover_filters_bridge.h
+    hoursgram/updater/clover_updater.cpp
+    hoursgram/updater/clover_updater.h
     hoursgram/vault/clover_vault_ui.cpp
     hoursgram/vault/clover_vault_ui.h
     hoursgram/virustotal/clover_virustotal.cpp

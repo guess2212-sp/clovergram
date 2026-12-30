@@ -33,6 +33,10 @@ void EnsureInitialized();
 // Called before Local::start(). Returns false if the user cancelled unlock.
 [[nodiscard]] bool EnsureUnlockedOnStartup();
 
+// Decrypts/encrypts tdata/ayudata.db at rest using the active Vault master key.
+[[nodiscard]] bool UnlockDatabaseFile();
+[[nodiscard]] bool LockDatabaseFile();
+
 // Opens the in-app CloverGram Vault overlay box from Main Settings.
 void ShowVaultSettingsDialog(
 	std::shared_ptr<Ui::Show> show,

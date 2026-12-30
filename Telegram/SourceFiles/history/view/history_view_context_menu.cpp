@@ -549,8 +549,15 @@ void AddDocumentActions(
 	AddSaveDocumentAction(menu, item, document, list);
 	if (!sending && !document->sticker()) {
 		const auto show = controller->uiShow();
+		const auto cachedFilePath = document->filepath(true);
+		const auto cachedVerdict = cachedFilePath.isEmpty()
+			? QString()
+			: HoursGram::VirusTotal::CachedVerdictForFile(cachedFilePath);
+		const auto vtLabel = cachedVerdict.isEmpty()
+			? u"VirusTotal"_q
+			: u"VirusTotal (%1)"_q.arg(cachedVerdict);
 		menu->addAction(
-			u"VirusTotal"_q,
+			vtLabel,
 			[=] {
 				if (!HoursGram::VirusTotal::HasApiKey()) {
 					HoursGram::VirusTotal::ShowSettingsDialog(show);
@@ -1490,7 +1497,8 @@ void AddMessageActions(
 
 void AddCopyLinkAction(
 		not_null<Ui::PopupMenu*> menu,
-		const ClickHandlerPtr &link) {
+		const ClickHandlerPtr &link,
+		std::shared_ptr<Ui::Show> show) {
 	if (!link) {
 		return;
 	}
@@ -1503,6 +1511,19 @@ void AddCopyLinkAction(
 		action,
 		[=] { QGuiApplication::clipboard()->setText(text); },
 		&st::menuIconCopy);
+	if (text.startsWith(u"http://"_q, Qt::CaseInsensitive)
+		|| text.startsWith(u"https://"_q, Qt::CaseInsensitive)) {
+		const auto verdict = HoursGram::VirusTotal::CachedVerdictForUrl(text);
+		const auto vtLabel = verdict.isEmpty()
+			? u"VirusTotal"_q
+			: u"VirusTotal (%1)"_q.arg(verdict);
+		menu->addAction(
+			vtLabel,
+			[=] {
+				HoursGram::VirusTotal::ScanUrl(show, text);
+			},
+			&st::menuIconInfo);
+	}
 }
 
 void EditTagBox(
@@ -2005,7 +2026,7 @@ void FillContextMenuItems(
 		Tgw::AddLogAction(result, view, list->controller()->uiShow());
 	}
 
-	AddCopyLinkAction(result, link);
+	AddCopyLinkAction(result, link, list->controller()->uiShow());
 	AddMessageActions(result, request, list);
 
 	const auto wasAmount = result->actions().size();
