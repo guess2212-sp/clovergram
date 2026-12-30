@@ -19,12 +19,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/text/text_custom_emoji.h"
 #include "ui/widgets/buttons.h"
+#include "ui/emoji_config.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 
 #include <QtGui/QFontMetrics>
-#include <QtGui/QLinearGradient>
-#include <QtGui/QPainterPath>
 
 #include "styles/style_info.h"
 
@@ -50,50 +49,41 @@ namespace {
 	return font;
 }
 
-void DrawFourLeafClover(QPainter &p, QRectF rect) {
-	p.save();
-	p.setRenderHint(QPainter::Antialiasing, true);
-	p.translate(rect.topLeft());
-	p.scale(rect.width() / 16.0, rect.height() / 16.0);
-
-	QPainterPath stem;
-	stem.moveTo(8.0, 8.2);
-	stem.quadTo(8.0, 11.6, 9.7, 14.6);
-	p.setPen(QPen(QColor(0x22, 0xc5, 0x5e), 1.3, Qt::SolidLine, Qt::RoundCap));
-	p.setBrush(Qt::NoBrush);
-	p.drawPath(stem);
-
-	QPainterPath petal;
-	petal.moveTo(8.0, 6.7);
-	petal.cubicTo(7.1, 5.5, 5.0, 4.4, 5.0, 2.7);
-	petal.cubicTo(5.0, 1.3, 6.0, 0.7, 7.0, 0.9);
-	petal.cubicTo(7.55, 1.0, 7.85, 1.4, 8.0, 2.1);
-	petal.cubicTo(8.15, 1.4, 8.45, 1.0, 9.0, 0.9);
-	petal.cubicTo(10.0, 0.7, 11.0, 1.3, 11.0, 2.7);
-	petal.cubicTo(11.0, 4.4, 8.9, 5.5, 8.0, 6.7);
-	petal.closeSubpath();
-
-	struct LeafSpec {
-		double angle;
-		QColor color;
-	};
-	const LeafSpec leaves[4] = {
-		{ 45.0, QColor(0x4a, 0xde, 0x80) },
-		{ 135.0, QColor(0x22, 0xc5, 0x5e) },
-		{ 225.0, QColor(0x34, 0xd3, 0x99) },
-		{ 315.0, QColor(0x5e, 0xf2, 0xa8) },
-	};
-	p.setPen(Qt::NoPen);
-	for (const auto &leaf : leaves) {
-		p.save();
-		p.translate(8.0, 7.4);
-		p.rotate(leaf.angle);
-		p.translate(-8.0, -7.6);
-		p.setBrush(leaf.color);
-		p.drawPath(petal);
-		p.restore();
+[[nodiscard]] QImage RenderCloverEmoji(int iconSize) {
+	const auto emoji = Ui::Emoji::Find(QString::fromUtf8("\xf0\x9f\x8d\x80"));
+	const auto large = Ui::Emoji::GetSizeLarge();
+	const auto ratio = style::DevicePixelRatio();
+	if (!emoji || large <= 0 || ratio <= 0 || iconSize <= 0) {
+		return QImage();
 	}
-	p.restore();
+	static auto Cached = QImage();
+	static auto CachedIconSize = 0;
+	static auto CachedRatio = 0;
+	static auto CachedLarge = 0;
+	if (!Cached.isNull()
+		&& CachedIconSize == iconSize
+		&& CachedRatio == ratio
+		&& CachedLarge == large) {
+		return Cached;
+	}
+	auto frame = QImage(
+		QSize(large, large),
+		QImage::Format_ARGB32_Premultiplied);
+	frame.setDevicePixelRatio(ratio);
+	frame.fill(Qt::transparent);
+	{
+		auto ep = QPainter(&frame);
+		Ui::Emoji::Draw(ep, emoji, large, 0, 0);
+	}
+	Cached = frame.scaled(
+		QSize(iconSize, iconSize) * ratio,
+		Qt::IgnoreAspectRatio,
+		Qt::SmoothTransformation);
+	Cached.setDevicePixelRatio(ratio);
+	CachedIconSize = iconSize;
+	CachedRatio = ratio;
+	CachedLarge = large;
+	return Cached;
 }
 
 } // namespace
@@ -102,52 +92,54 @@ QSize CloverOwnerBadgeSize(bool compact) {
 	const auto font = CloverOwnerFont(compact);
 	const auto metrics = QFontMetrics(font);
 	const auto textW = metrics.horizontalAdvance(u"owner"_q);
-	const auto iconSize = style::ConvertScale(compact ? 12 : 14);
-	const auto padX = style::ConvertScale(compact ? 4 : 5);
+	const auto iconSize = style::ConvertScale(compact ? 14 : 16);
 	const auto gap = style::ConvertScale(compact ? 3 : 4);
-	const auto height = style::ConvertScale(compact ? 17 : 20);
-	const auto extraR = style::ConvertScale(2);
-	return QSize(padX + iconSize + gap + textW + padX + extraR, height);
+	const auto padX = style::ConvertScale(compact ? 4 : 5);
+	const auto pillW = padX + textW + padX;
+	const auto pillH = style::ConvertScale(compact ? 15 : 17);
+	return QSize(iconSize + gap + pillW, std::max(iconSize, pillH));
 }
 
 void DrawCloverOwnerBadge(QPainter &p, QRect rect, bool compact, bool darkBg) {
 	p.save();
 	p.setRenderHint(QPainter::Antialiasing, true);
+	p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-	const auto rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
-	const auto radius = rf.height() * 0.5;
+	const auto iconSize = style::ConvertScale(compact ? 14 : 16);
+	const auto gap = style::ConvertScale(compact ? 3 : 4);
+	const auto padX = style::ConvertScale(compact ? 4 : 5);
+	const auto pillH = style::ConvertScale(compact ? 15 : 17);
+
+	if (const auto clover = RenderCloverEmoji(iconSize); !clover.isNull()) {
+		const auto iconY = rect.y() + (rect.height() - iconSize) / 2;
+		p.drawImage(rect.x(), iconY, clover);
+	}
+
+	const auto pillLeft = rect.x() + iconSize + gap;
+	const auto pillTop = rect.y() + (rect.height() - pillH) / 2;
+	const auto pillW = std::max(0, rect.right() + 1 - pillLeft);
+	const auto pillRect = QRectF(pillLeft, pillTop, pillW, pillH);
+
 	const auto fill = darkBg
-		? QColor(0x22, 0xc5, 0x5e, 0x38)
-		: QColor(0x22, 0xc5, 0x5e, 0x26);
-	const auto border = darkBg
-		? QColor(0x4a, 0xde, 0x80, 0xa8)
-		: QColor(0x16, 0xa3, 0x4a, 0x99);
+		? QColor(0x2e, 0xa4, 0x4f, 0x38)
+		: QColor(0x16, 0xa3, 0x4a, 0x24);
 	const auto fg = darkBg
 		? QColor(0x4a, 0xde, 0x80)
 		: QColor(0x15, 0x80, 0x3d);
 
+	p.setPen(Qt::NoPen);
 	p.setBrush(fill);
-	p.setPen(QPen(border, 1.0));
-	p.drawRoundedRect(rf, radius, radius);
-
-	const auto iconSize = style::ConvertScale(compact ? 12 : 14);
-	const auto padX = style::ConvertScale(compact ? 4 : 5);
-	const auto gap = style::ConvertScale(compact ? 3 : 4);
-	const auto iconRect = QRectF(
-		rect.x() + padX,
-		rect.y() + (rect.height() - iconSize) / 2.0,
-		iconSize,
-		iconSize);
-	DrawFourLeafClover(p, iconRect);
+	const auto radius = style::ConvertScale(compact ? 4 : 5);
+	p.drawRoundedRect(pillRect, radius, radius);
 
 	p.setFont(CloverOwnerFont(compact));
 	p.setPen(fg);
 	const auto textRect = QRect(
-		rect.x() + padX + iconSize + gap,
-		rect.y(),
-		rect.width() - (padX + iconSize + gap + padX),
-		rect.height());
-	p.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, u"owner"_q);
+		pillLeft + padX,
+		pillTop,
+		std::max(0, pillW - 2 * padX),
+		pillH);
+	p.drawText(textRect, Qt::AlignCenter, u"owner"_q);
 	p.restore();
 }
 
