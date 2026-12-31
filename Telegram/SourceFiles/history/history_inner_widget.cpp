@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_inner_widget.h"
 
 #include "api/api_attached_stickers.h"
+#include "ayu/features/streamer_mode/streamer_mode.h"
 #include "api/api_polls.h"
 #include "api/api_stickers_creator.h"
 #include "api/api_suggest_post.h"
@@ -1531,7 +1532,8 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 		mouseActionUpdate();
 	}
 
-	Painter p(this);
+	AyuFeatures::StreamerMode::ScopedBlurPainter blurScope(this, e->rect(), 18);
+	auto &p = blurScope.painter();
 	auto clip = e->rect();
 
 	auto context = preparePaintContext(clip);

@@ -20,6 +20,27 @@
 
 namespace Ui {
 
+namespace {
+
+constexpr auto kThinScrollBarPx = 2;
+constexpr auto kThinScrollPadPx = 2;
+constexpr auto kThinScrollStripPx = kThinScrollBarPx + 2 * kThinScrollPadPx;
+constexpr auto kThinScrollHidingMs = 800;
+
+[[nodiscard]] int ScrollEffectiveWidth(const style::ScrollArea *st) {
+	return std::min(st->width, style::ConvertScale(kThinScrollStripPx));
+}
+
+[[nodiscard]] int ScrollEffectiveDeltaX(const style::ScrollArea *st) {
+	return std::min(st->deltax, style::ConvertScale(kThinScrollPadPx));
+}
+
+[[nodiscard]] int ScrollEffectiveHiding(const style::ScrollArea *st) {
+	return st->hiding ? st->hiding : kThinScrollHidingMs;
+}
+
+} // namespace
+
 int ComputeScrollTo(
 		int toFrom,
 		int toTill,
@@ -84,9 +105,10 @@ ScrollBar::ScrollBar(
 : RpWidget(parent)
 , _st(st)
 , _vertical(vert)
-, _hiding(_st->hiding != 0)
+, _hiding(ScrollEffectiveHiding(_st) != 0)
 , _connected(vert ? parent->verticalScrollBar() : parent->horizontalScrollBar())
 , _scrollMax(_connected->maximum())
+, _hideIn(ScrollEffectiveHiding(_st))
 , _hideTimer([=] { hideTimer(); }) {
 	recountSize();
 
@@ -103,19 +125,20 @@ ScrollBar::ScrollBar(
 }
 
 void ScrollBar::recountSize() {
+	const auto effWidth = ScrollEffectiveWidth(_st);
 	setGeometry(_vertical
 		? QRect(
-			style::RightToLeft() ? 0 : (area()->width() - _st->width),
+			style::RightToLeft() ? 0 : (area()->width() - effWidth),
 			_st->deltat + _topSkip,
-			_st->width,
+			effWidth,
 			std::max(
 				area()->height() - _st->deltat - _st->deltab - _topSkip - _bottomSkip,
 				0))
 		: QRect(
 			_st->deltat,
-			area()->height() - _st->width,
+			area()->height() - effWidth,
 			area()->width() - _st->deltat - _st->deltab,
-			_st->width));
+			effWidth));
 }
 
 void ScrollBar::setTopSkip(int skip) {
@@ -180,7 +203,8 @@ void ScrollBar::updateBar(bool force) {
 				rh - h)
 			: 0;
 
-		newBar = QRect(_st->deltax, y, width() - 2 * _st->deltax, h);
+		const auto dx = ScrollEffectiveDeltaX(_st);
+		newBar = QRect(dx, y, width() - 2 * dx, h);
 	} else {
 		const auto sw = area()->scrollWidth();
 		const auto rw = width();
@@ -205,7 +229,8 @@ void ScrollBar::updateBar(bool force) {
 				rw - w)
 			: 0;
 
-		newBar = QRect(x, _st->deltax, w, height() - 2 * _st->deltax);
+		const auto dx = ScrollEffectiveDeltaX(_st);
+		newBar = QRect(x, dx, w, height() - 2 * dx);
 	}
 	if (newBar != _bar) {
 		_bar = newBar;
@@ -283,7 +308,7 @@ void ScrollBar::setMoving(bool moving) {
 		if (wasOver != nowOver) {
 			_a_over.start([this] { update(); }, nowOver ? 0. : 1., nowOver ? 1. : 0., _st->duration);
 		}
-		if (!nowOver && _st->hiding && !_hiding) {
+		if (!nowOver && ScrollEffectiveHiding(_st) && !_hiding) {
 			_hideTimer.callOnce(_hideIn);
 		}
 	}
@@ -298,17 +323,16 @@ void ScrollBar::paintEvent(QPaintEvent *e) {
 	if (opacity == 0.) return;
 
 	QPainter p(this);
-	auto deltal = _vertical ? _st->deltax : 0, deltar = _vertical ? _st->deltax : 0;
-	auto deltat = _vertical ? 0 : _st->deltax, deltab = _vertical ? 0 : _st->deltax;
+	const auto dx = ScrollEffectiveDeltaX(_st);
+	auto deltal = _vertical ? dx : 0, deltar = _vertical ? dx : 0;
+	auto deltat = _vertical ? 0 : dx, deltab = _vertical ? 0 : dx;
 	p.setPen(Qt::NoPen);
 	auto bg = anim::color(_st->bg, _st->bgOver, _a_over.value((_over || _moving) ? 1. : 0.));
 	bg.setAlpha(anim::interpolate(0, bg.alpha(), opacity));
 	auto bar = anim::color(_st->barBg, _st->barBgOver, _a_barOver.value((_overbar || _moving) ? 1. : 0.));
 	bar.setAlpha(anim::interpolate(0, bar.alpha(), opacity));
 	const auto outer = QRect(deltal, deltat, width() - deltal - deltar, height() - deltat - deltab);
-	const auto radius = (_st->round < 0)
-		? (std::min(outer.width(), outer.height()) / 2.)
-		: _st->round;
+	const auto radius = std::min(outer.width(), outer.height()) / 2.;
 	if (radius) {
 		PainterHighQualityEnabler hq(p);
 		p.setBrush(bg);
@@ -344,7 +368,7 @@ void ScrollBar::leaveEventHook(QEvent *e) {
 	}
 	setOver(false);
 	setOverBar(false);
-	if (_st->hiding && !_hiding) {
+	if (ScrollEffectiveHiding(_st) && !_hiding) {
 		_hideTimer.callOnce(_hideIn);
 	}
 }

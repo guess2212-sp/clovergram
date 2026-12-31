@@ -521,6 +521,18 @@ void ShowStreamerModeBox(not_null<Window::SessionController*> controller) {
 			AyuFeatures::StreamerMode::setBlurEnabled(enabled);
 		}, blurToggle->lifetime());
 
+		const auto hideCaptureToggle = AddButtonWithIcon(
+			content,
+			HoursGramLabel(
+				u"Hide window from capture (OBS, Discord)"_q,
+				u"Скрывать окно от захвата (OBS, Discord)"_q),
+			st::settingsButtonNoIcon
+		)->toggleOn(AyuFeatures::StreamerMode::hideFromCaptureValue());
+		hideCaptureToggle->toggledChanges(
+		) | rpl::on_next([](bool enabled) {
+			AyuFeatures::StreamerMode::setHideFromCaptureEnabled(enabled);
+		}, hideCaptureToggle->lifetime());
+
 		const auto drawerToggle = AddButtonWithIcon(
 			content,
 			HoursGramLabel(

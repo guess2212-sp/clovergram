@@ -27,9 +27,13 @@ void setBlurEnabled(bool enabled);
 [[nodiscard]] rpl::producer<bool> blurEnabledValue();
 [[nodiscard]] bool shouldBlur();
 
+[[nodiscard]] bool hideFromCaptureEnabled();
+void setHideFromCaptureEnabled(bool enabled);
+[[nodiscard]] rpl::producer<bool> hideFromCaptureValue();
+
 class ScopedBlurPainter final {
 public:
-	ScopedBlurPainter(QWidget *widget, const QRect &clip, int divisor = 14);
+	ScopedBlurPainter(QWidget *widget, const QRect &clip, int divisor = 16);
 	~ScopedBlurPainter();
 
 	ScopedBlurPainter(const ScopedBlurPainter &) = delete;
@@ -41,7 +45,7 @@ public:
 private:
 	QWidget *_widget = nullptr;
 	QRect _clip;
-	int _divisor = 14;
+	int _divisor = 16;
 	bool _blur = false;
 	QImage _buffer;
 	std::unique_ptr<Painter> _painter;

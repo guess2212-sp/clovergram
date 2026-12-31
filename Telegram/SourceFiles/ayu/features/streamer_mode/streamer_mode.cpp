@@ -36,23 +36,72 @@ namespace {
 
 constexpr auto kHiddenProperty = "AyuStreamerModeHidden";
 
-struct BlurState {
-	bool enabled = true;
-	QString loadedDir;
-	bool loaded = false;
-	rpl::event_stream<bool> changes;
+struct Config {
+	bool blur = true;
+	bool hideFromCapture = false;
 };
 
-[[nodiscard]] BlurState &GetBlurState() {
-	static BlurState state;
+struct State {
+	Config config;
+	QString loadedDir;
+	bool loaded = false;
+	rpl::event_stream<bool> blurChanges;
+	rpl::event_stream<bool> hideChanges;
+};
+
+[[nodiscard]] State &GetState() {
+	static State state;
 	return state;
 }
 
-[[nodiscard]] QString BlurConfigPath() {
+[[nodiscard]] QString ConfigPath() {
 	const auto working = cWorkingDir();
 	return working.isEmpty()
 		? QString()
 		: (working + u"tdata/clover_streamer.json"_q);
+}
+
+void EnsureLoaded() {
+	auto &state = GetState();
+	const auto dir = cWorkingDir();
+	if (state.loaded && state.loadedDir == dir) {
+		return;
+	}
+	Config cfg;
+	const auto path = ConfigPath();
+	if (!path.isEmpty()) {
+		QFile f(path);
+		if (f.open(QIODevice::ReadOnly)) {
+			const auto doc = QJsonDocument::fromJson(f.readAll());
+			if (doc.isObject()) {
+				const auto obj = doc.object();
+				cfg.blur = obj.value(u"blur"_q).toBool(true);
+				cfg.hideFromCapture = obj.value(u"hideFromCapture"_q).toBool(false);
+			}
+		}
+	}
+	state.config = cfg;
+	state.loadedDir = dir;
+	state.loaded = true;
+}
+
+void PersistConfig() {
+	const auto &state = GetState();
+	const auto path = ConfigPath();
+	if (path.isEmpty()) {
+		return;
+	}
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	QSaveFile f(path);
+	if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+		QJsonObject obj;
+		obj.insert(u"blur"_q, state.config.blur);
+		obj.insert(u"hideFromCapture"_q, state.config.hideFromCapture);
+		const auto bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+		if (f.write(bytes) == bytes.size()) {
+			f.commit();
+		}
+	}
 }
 
 void RepaintAllVisible() {
@@ -71,6 +120,25 @@ void SetWindowCaptureExcluded(QWidget *widget, bool excluded) {
 	const auto window = widget->window();
 	Platform::SetWindowCaptureExcluded(window, excluded);
 	window->setProperty(kHiddenProperty, excluded);
+}
+
+void ApplyCaptureExclusion(bool exclude) {
+	Core::App().enumerateWindows([=](not_null<Window::Controller*> window) {
+		SetWindowCaptureExcluded(window->widget(), exclude);
+	});
+	for (const auto widget : QApplication::topLevelWidgets()) {
+		if (!widget->windowHandle()) {
+			continue;
+		}
+		if (exclude) {
+			if (widget->isVisible()
+				&& !IsWindowCaptureExcluded(widget)) {
+				SetWindowCaptureExcluded(widget, true);
+			}
+		} else if (IsWindowCaptureExcluded(widget)) {
+			SetWindowCaptureExcluded(widget, false);
+		}
+	}
 }
 
 void GaussianPass3(QImage &img, bool horizontal) {
@@ -131,33 +199,20 @@ void GaussianPass3(QImage &img, bool horizontal) {
 	GaussianPass3(small, false);
 	GaussianPass3(small, true);
 	GaussianPass3(small, false);
+	GaussianPass3(small, true);
+	GaussianPass3(small, false);
 	return small;
 }
 
 } // namespace
 
 void apply(bool enabled) {
-	Core::App().enumerateWindows([=](not_null<Window::Controller*> window) {
-		SetWindowCaptureExcluded(window->widget(), enabled);
-	});
-	for (const auto widget : QApplication::topLevelWidgets()) {
-		if (!widget->windowHandle()) {
-			continue;
-		}
-		if (enabled) {
-			if (widget->isVisible()
-				&& !IsWindowCaptureExcluded(widget)) {
-				SetWindowCaptureExcluded(widget, true);
-			}
-		} else if (IsWindowCaptureExcluded(widget)) {
-			SetWindowCaptureExcluded(widget, false);
-		}
-	}
+	ApplyCaptureExclusion(enabled && hideFromCaptureEnabled());
 	RepaintAllVisible();
 }
 
 void hideWidgetWindow(QWidget *widget) {
-	SetWindowCaptureExcluded(widget, true);
+	SetWindowCaptureExcluded(widget, hideFromCaptureEnabled());
 }
 
 void showWidgetWindow(QWidget *widget) {
@@ -165,53 +220,40 @@ void showWidgetWindow(QWidget *widget) {
 }
 
 bool blurEnabled() {
-	auto &state = GetBlurState();
-	const auto dir = cWorkingDir();
-	if (state.loaded && state.loadedDir == dir) {
-		return state.enabled;
-	}
-	bool enabled = true;
-	const auto path = BlurConfigPath();
-	if (!path.isEmpty()) {
-		QFile f(path);
-		if (f.open(QIODevice::ReadOnly)) {
-			const auto doc = QJsonDocument::fromJson(f.readAll());
-			if (doc.isObject()) {
-				enabled = doc.object().value(u"blur"_q).toBool(true);
-			}
-		}
-	}
-	state.enabled = enabled;
-	state.loadedDir = dir;
-	state.loaded = true;
-	return enabled;
+	EnsureLoaded();
+	return GetState().config.blur;
 }
 
 void setBlurEnabled(bool enabled) {
-	auto &state = GetBlurState();
-	state.enabled = enabled;
-	state.loadedDir = cWorkingDir();
-	state.loaded = true;
-
-	const auto path = BlurConfigPath();
-	if (!path.isEmpty()) {
-		QDir().mkpath(QFileInfo(path).absolutePath());
-		QSaveFile f(path);
-		if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-			QJsonObject obj;
-			obj.insert(u"blur"_q, enabled);
-			const auto bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
-			if (f.write(bytes) == bytes.size()) {
-				f.commit();
-			}
-		}
-	}
-	state.changes.fire_copy(enabled);
+	EnsureLoaded();
+	auto &state = GetState();
+	state.config.blur = enabled;
+	PersistConfig();
+	state.blurChanges.fire_copy(enabled);
 	RepaintAllVisible();
 }
 
 rpl::producer<bool> blurEnabledValue() {
-	return rpl::single(blurEnabled()) | rpl::then(GetBlurState().changes.events());
+	return rpl::single(blurEnabled()) | rpl::then(GetState().blurChanges.events());
+}
+
+bool hideFromCaptureEnabled() {
+	EnsureLoaded();
+	return GetState().config.hideFromCapture;
+}
+
+void setHideFromCaptureEnabled(bool enabled) {
+	EnsureLoaded();
+	auto &state = GetState();
+	state.config.hideFromCapture = enabled;
+	PersistConfig();
+	state.hideChanges.fire_copy(enabled);
+	ApplyCaptureExclusion(AyuSettings::getInstance().streamerMode() && enabled);
+}
+
+rpl::producer<bool> hideFromCaptureValue() {
+	return rpl::single(hideFromCaptureEnabled())
+		| rpl::then(GetState().hideChanges.events());
 }
 
 bool shouldBlur() {
