@@ -44,9 +44,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtWidgets/QApplication>
 #include "styles/style_window.h"
 
-// HorusGram includes
-#include "ayu/ui/ayu_logo.h"
-
 
 namespace Intro {
 namespace details {
@@ -522,8 +519,11 @@ void Step::paintCover(QPainter &p, int top) {
 	st::introCoverRight.paint(p, width() - right - st::introCoverRight.width(), coverHeight - st::introCoverRight.height(), width());
 
 	auto planeTop = top + st::introCoverIconTop;
-	const auto hoursGramIcon = Ui::PixmapFromImage(AyuAssets::currentAppLogo());
-	QIcon(hoursGramIcon).paint(&p, QRect(width() / 2 - hoursGramIcon.width() / 2, planeTop - 16, hoursGramIcon.width(), st::introCoverIcon.height()));
+	st::introCoverIcon.paint(
+		p,
+		(width() - st::introCoverIcon.width()) / 2,
+		planeTop,
+		width());
 }
 
 int Step::contentLeft() const {

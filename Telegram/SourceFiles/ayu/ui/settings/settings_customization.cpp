@@ -19,7 +19,6 @@
 #include "core/file_utilities.h"
 #include "data/data_wall_paper.h"
 #include "hoursgram/customization/customization_palette.h"
-#include "hoursgram/customization/intro_look.h"
 #include "hoursgram/customization/video_background.h"
 #include "hoursgram/music/music_common.h"
 #include "main/main_session.h"
@@ -254,29 +253,6 @@ void BuildBackground(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		"компьютере и стоит на паузе, пока окно свёрнуто.")));
 }
 
-void BuildIntroLook(SectionBuilder &builder) {
-	const auto controller = builder.controller();
-	using HoursGram::Music::Tr;
-
-	builder.addSkip();
-	builder.addSubsectionTitle(rpl::single(Tr("Login screen", "Экран входа")));
-	builder.addButton({
-		.id = u"hoursgram/introLook"_q,
-		.title = rpl::single(Tr(
-			"Login screen look",
-			"Оформление экрана входа")),
-		.st = &st::settingsButtonNoIcon,
-		.onClick = [=] {
-			controller->show(Box(HoursGram::Customization::IntroLookBox));
-		},
-	});
-	builder.addDividerText(rpl::single(Tr(
-		"The background, the card under the form and the title above it. "
-		"Shown when you log in or add an account.",
-		"Фон, карточка под формой и надпись над ней. Видно при входе "
-		"и при добавлении аккаунта.")));
-}
-
 void BuildMessages(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	auto *settings = &AyuSettings::getInstance();
 
@@ -421,7 +397,6 @@ const auto kMeta = BuildHelper({
 	BuildPalette(builder);
 	BuildFonts(builder);
 	BuildBackground(builder, ayu);
-	BuildIntroLook(builder);
 	BuildMessages(builder, ayu);
 	builder.addSkip();
 });

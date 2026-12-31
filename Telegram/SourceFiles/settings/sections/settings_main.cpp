@@ -109,7 +109,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/ui/settings/settings_local_nft.h"
 #include "ayu/ui/settings/settings_other.h"
 #include "hoursgram/music/music_window.h"
-#include "hoursgram/code/hm_code.h"
 #include "hoursgram/updater/clover_updater.h"
 #include "hoursgram/vault/clover_vault_ui.h"
 #include "hoursgram/virustotal/clover_virustotal.h"
@@ -729,17 +728,6 @@ void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 			}
 		},
 		.keywords = { u"virustotal"_q, u"vt"_q, u"scan"_q, u"virus"_q, u"api"_q },
-	});
-	builder.addButton({
-		.id = u"hoursgram/code"_q,
-		.title = rpl::single(u"HM Code"_q),
-		.icon = HoursGramIcon(st::hoursgramIconCode),
-		.onClick = [=] {
-			if (controller) {
-				HoursGram::Code::Show(controller);
-			}
-		},
-		.keywords = { u"code"_q, u"editor"_q, u"python"_q, u"manul"_q },
 	});
 	builder.addSectionButton({
 		.title = HoursGramLabel(u"Local gifts"_q, u"Локальные подарки"_q),

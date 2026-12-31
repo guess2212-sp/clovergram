@@ -29,7 +29,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_badge.h"
 #include "settings/settings_common.h"
 #include "hoursgram/music/music_window.h"
-#include "hoursgram/code/hm_code.h"
 #include "hoursgram/chats/hidden_chats.h"
 #include "hoursgram/virustotal/clover_virustotal.h"
 #include "hoursgram/music/music_common.h"
@@ -892,12 +891,6 @@ void MainMenu::setupMenu() {
 			{ &st::menuIconInfo }
 		)->setClickedCallback([=] {
 			HoursGram::VirusTotal::ShowSettingsDialog(controller->uiShow());
-		});
-		addAction(
-			rpl::single(u"HM Code"_q),
-			{ &st::hoursgramMenuIconCode }
-		)->setClickedCallback([=] {
-			HoursGram::Code::Show(controller);
 		});
 		addAction(
 			rpl::single(HoursGram::Music::Tr("Hidden chats", "Скрытые чаты")),
