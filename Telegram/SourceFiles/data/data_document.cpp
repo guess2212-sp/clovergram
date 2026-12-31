@@ -1409,6 +1409,9 @@ void DocumentData::resetCancelled() {
 }
 
 VoiceWaveform documentWaveformDecode(const QByteArray &encoded5bit) {
+	if (encoded5bit.isEmpty() || encoded5bit.size() > 4096) {
+		return VoiceWaveform();
+	}
 	auto bitsCount = static_cast<int>(encoded5bit.size() * 8);
 	auto valuesCount = bitsCount / 5;
 	if (!valuesCount) {

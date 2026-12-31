@@ -498,10 +498,6 @@ private:
 						return;
 					}
 					if (!err.isEmpty()) {
-						if (code == 404) {
-							self->checkLatestCiArtifact(token);
-							return;
-						}
 						self->_checkBtn->setEnabled(true);
 						self->setStatus(err, true);
 						return;
@@ -675,7 +671,14 @@ private:
 					QFile::remove(zipPath);
 					return;
 				}
-				if (!expectedZip.isEmpty() && actualZip != expectedZip) {
+				if (expectedZip.isEmpty() || expectedExe.isEmpty()) {
+					QFile::remove(zipPath);
+					self->_installBtn->setEnabled(true);
+					self->_checkBtn->setEnabled(true);
+					self->setStatus(u"Missing SHA-256 manifest. Aborted."_q, true);
+					return;
+				}
+				if (actualZip != expectedZip) {
 					QFile::remove(zipPath);
 					self->_installBtn->setEnabled(true);
 					self->_checkBtn->setEnabled(true);
@@ -690,9 +693,23 @@ private:
 				self->setStatus(u"Extracting..."_q, false);
 				const auto stageDir = appDir + u"/_update_staging"_q;
 				QDir(stageDir).removeRecursively();
-				const auto psCmd = u"Expand-Archive -LiteralPath '%1' -DestinationPath '%2' -Force"_q
-					.arg(QString(zipPath).replace(QLatin1Char('\''), u"''"_q))
-					.arg(QString(stageDir).replace(QLatin1Char('\''), u"''"_q));
+				const auto qZip = QString(zipPath).replace(QLatin1Char('\''), u"''"_q);
+				const auto qStage = QString(stageDir).replace(QLatin1Char('\''), u"''"_q);
+				const auto psCmd = u"$ErrorActionPreference='Stop';"
+					"Add-Type -AssemblyName System.IO.Compression.FileSystem;"
+					"$dst=[IO.Path]::GetFullPath('%2').TrimEnd('\\')+'\\';"
+					"$z=[IO.Compression.ZipFile]::OpenRead('%1');"
+					"try{"
+					"foreach($e in $z.Entries){"
+					"$n=$e.FullName.Replace('/','\\');"
+					"if([IO.Path]::IsPathRooted($n) -or $n.Contains('..')){throw 'Unsafe zip entry'};"
+					"$t=[IO.Path]::GetFullPath((Join-Path $dst $n));"
+					"if(-not $t.StartsWith($dst,[StringComparison]::OrdinalIgnoreCase)){throw 'Zip slip'};"
+					"if($e.Name -eq ''){[void][IO.Directory]::CreateDirectory($t)}"
+					"else{[void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($t));"
+					"[IO.Compression.ZipFileExtensions]::ExtractToFile($e,$t,$true)}}"
+					"}finally{$z.Dispose()}"_q
+					.arg(qZip, qStage);
 				const auto ec = QProcess::execute(
 					u"powershell.exe"_q,
 					{ u"-NoProfile"_q, u"-Command"_q, psCmd });
@@ -717,6 +734,18 @@ private:
 							u"Expected %1, got %2"_q.arg(
 								ShortHash(expectedExe),
 								ShortHash(actualExe)));
+						return;
+					}
+				}
+
+				// Reject cmd.exe metacharacters in install path before running script.
+				const auto badChars = QStringLiteral("&%^!\"|<>");
+				for (const auto ch : badChars) {
+					if (appDir.contains(ch)) {
+						QDir(stageDir).removeRecursively();
+						self->_installBtn->setEnabled(true);
+						self->_checkBtn->setEnabled(true);
+						self->setStatus(u"Unsupported characters in install path."_q, true);
 						return;
 					}
 				}

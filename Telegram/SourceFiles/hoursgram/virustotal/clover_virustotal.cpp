@@ -1205,6 +1205,16 @@ void ScannerPanel::beginUpload() {
 			_uploadBtn->show();
 			return;
 		}
+		const auto parsed = QUrl(uploadUrl);
+		const auto host = parsed.host().toLower();
+		if (parsed.scheme().compare(u"https"_q, Qt::CaseInsensitive) != 0
+			|| !(host == u"virustotal.com"_q
+				|| host.endsWith(u".virustotal.com"_q))) {
+			setStage(Stage::Error, u"Refused untrusted upload URL."_q);
+			_uploadBtn->setEnabled(true);
+			_uploadBtn->show();
+			return;
+		}
 		postMultipart(uploadUrl);
 	});
 }

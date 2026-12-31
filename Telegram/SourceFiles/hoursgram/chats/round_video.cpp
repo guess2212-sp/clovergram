@@ -157,8 +157,16 @@ Result Converter::run() {
 
 bool Converter::openInput() {
 	auto raw = (AVFormatContext*)nullptr;
+	auto options = (AVDictionary*)nullptr;
+	const auto optionsGuard = gsl::finally([&] { av_dict_free(&options); });
+	av_dict_set(&options, "protocol_whitelist", "file", 0);
+	av_dict_set(
+		&options,
+		"format_whitelist",
+		"mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,flv,mpeg,mpegts,asf,ogg",
+		0);
 	const auto name = QFile::encodeName(_path);
-	if (avformat_open_input(&raw, name.constData(), nullptr, nullptr) < 0) {
+	if (avformat_open_input(&raw, name.constData(), nullptr, &options) < 0) {
 		return false;
 	}
 	_input = InputPointer(raw);
