@@ -8,7 +8,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/snowflakes.h"
 
 #include "base/random.h"
-#include "settings.h"
 #include "ui/effects/animation_value_f.h"
 #include "ui/painter.h"
 
@@ -23,6 +22,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QJsonObject>
 #include <QtCore/QSaveFile>
 #include <QtCore/QtMath>
+
+#include "settings.h"
 
 namespace Ui {
 namespace {
