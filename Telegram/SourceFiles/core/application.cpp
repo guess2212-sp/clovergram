@@ -1474,7 +1474,7 @@ bool Application::openInternalUrl(const QString &url, QVariant context) {
 }
 
 QString Application::changelogLink() const {
-	return QString();
+	return u"https://github.com/guess2212-sp/clovergram/releases/latest"_q;
 }
 
 bool Application::openCustomUrl(

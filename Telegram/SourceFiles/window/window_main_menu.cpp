@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/settings_common.h"
 #include "hoursgram/music/music_window.h"
 #include "hoursgram/chats/hidden_chats.h"
+#include "hoursgram/updater/clover_updater.h"
 #include "hoursgram/virustotal/clover_virustotal.h"
 #include "hoursgram/music/music_common.h"
 #include "hoursgram/music/music_playlists_box.h"
@@ -435,7 +436,9 @@ MainMenu::MainMenu(
 		.append(tr::link(tr::lng_menu_about(tr::now), 2))); // Link 2.
 	_version->setLink(
 		1,
-		std::make_shared<UrlClickHandler>(Core::App().changelogLink()));
+		std::make_shared<LambdaClickHandler>([=] {
+			HoursGram::Updater::ShowUpdaterDialog(controller->uiShow());
+		}));
 	_version->setLink(
 		2,
 		std::make_shared<LambdaClickHandler>([=] {
