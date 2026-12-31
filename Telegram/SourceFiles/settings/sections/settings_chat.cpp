@@ -914,9 +914,9 @@ void BuildChatFormSection(SectionBuilder &builder) {
 		const auto opacitySlider = container->add(
 			object_ptr<Ui::MediaSlider>(
 				container,
-				st::localStorageLimitSlider),
-			st::localStorageLimitMargin);
-		opacitySlider->resize(st::localStorageLimitSlider.seekSize);
+				st::settingsScale),
+			st::localStorageLimitLabelMargin);
+		opacitySlider->resize(st::settingsScale.seekSize);
 		opacitySlider->setPseudoDiscrete(
 			CloverLayout::kMaxWindowOpacity - CloverLayout::kMinWindowOpacity + 1,
 			[](int index) { return CloverLayout::kMinWindowOpacity + index; },
