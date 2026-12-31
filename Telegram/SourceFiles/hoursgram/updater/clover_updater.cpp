@@ -22,6 +22,7 @@ License: GPL-3.0-or-later
 #include <QtCore/QSaveFile>
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
+#include <QtGui/QDesktopServices>
 #include <QtGui/QResizeEvent>
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
@@ -254,7 +255,7 @@ void FetchLatestReleaseInfo(
 			return;
 		}
 		if (reply->error() != QNetworkReply::NoError || code != 200) {
-			done({}, reply->errorString(), code);
+			done({}, code > 0 ? u"GitHub error (HTTP %1)."_q.arg(code) : reply->errorString(), code);
 			return;
 		}
 		const auto obj = QJsonDocument::fromJson(body).object();
@@ -369,18 +370,10 @@ protected:
 		settingsLayout->setContentsMargins(0, 2, 0, 0);
 		settingsLayout->setSpacing(8);
 
-		auto *tokenRow = new QHBoxLayout();
-		tokenRow->setSpacing(6);
 		_tokenEdit = new QLineEdit(settingsWrap);
 		_tokenEdit->setEchoMode(QLineEdit::Password);
-		_tokenEdit->setPlaceholderText(u"GitHub token (private repo)"_q);
 		_tokenEdit->setText(cfg.token);
-		auto *showCheck = new QCheckBox(u"Show"_q, settingsWrap);
-		auto *saveBtn = new QPushButton(u"Save"_q, settingsWrap);
-		tokenRow->addWidget(_tokenEdit, 1);
-		tokenRow->addWidget(showCheck);
-		tokenRow->addWidget(saveBtn);
-		settingsLayout->addLayout(tokenRow);
+		_tokenEdit->hide();
 
 		auto *optsRow = new QHBoxLayout();
 		optsRow->setSpacing(14);
@@ -403,6 +396,7 @@ protected:
 		_checkBtn = new QPushButton(u"Check"_q, panel);
 		_installBtn = new QPushButton(u"Update"_q, panel);
 		_installBtn->hide();
+		auto *releasesBtn = new QPushButton(u"GitHub"_q, panel);
 		if (_compactPrompt) {
 			_checkBtn->hide();
 		}
@@ -411,6 +405,7 @@ protected:
 			panel);
 		btnRow->addWidget(_checkBtn);
 		btnRow->addWidget(_installBtn);
+		btnRow->addWidget(releasesBtn);
 		btnRow->addStretch();
 		btnRow->addWidget(closeBtn);
 		layout->addLayout(btnRow);
@@ -419,13 +414,10 @@ protected:
 
 		_syncHeight = [this, panel, layout] {
 			layout->activate();
-			setDimensions(440, std::max(145, layout->sizeHint().height()), true);
+			setDimensions(420, std::max(135, layout->sizeHint().height()), true);
 			panel->setGeometry(rect());
 		};
 
-		connect(showCheck, &QCheckBox::toggled, this, [this](bool shown) {
-			_tokenEdit->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
-		});
 		const auto persistCfg = [this] {
 			return SaveConfig({
 				.token = _tokenEdit->text().trimmed(),
@@ -433,8 +425,10 @@ protected:
 				.autoInstall = _autoInstallBox->isChecked(),
 			});
 		};
-		connect(saveBtn, &QPushButton::clicked, this, [this, persistCfg] {
-			setStatus(persistCfg() ? u"Saved."_q : u"Save failed."_q, false);
+		connect(releasesBtn, &QPushButton::clicked, this, [] {
+			QDesktopServices::openUrl(
+				QUrl(u"https://github.com/%1/releases"_q.arg(
+					QString::fromLatin1(kRepo))));
 		});
 		connect(_autoCheckBox, &QCheckBox::toggled, this, [persistCfg] {
 			persistCfg();
