@@ -5,20 +5,22 @@ License: GPL-3.0-or-later
 #include "hoursgram/updater/clover_updater.h"
 
 #include "core/application.h"
-#include "settings.h"
 #include "ui/layers/box_content.h"
 #include "ui/layers/show.h"
 
 #include <QtCore/QCoreApplication>
+#include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QMetaObject>
 #include <QtCore/QPointer>
 #include <QtCore/QProcess>
 #include <QtCore/QSaveFile>
+#include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtGui/QResizeEvent>
 #include <QtNetwork/QNetworkAccessManager>
@@ -37,12 +39,38 @@ License: GPL-3.0-or-later
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <thread>
+
+#include "settings.h"
 
 namespace HoursGram::Updater {
 namespace {
 
 constexpr auto kRepo = "guess2212-sp/clovergram";
-constexpr auto kAssetName = "CloverGram-Windows-x64-Release";
+constexpr auto kManifestName = "latest.json";
+constexpr auto kZipName = "CloverGram-Windows-x64.zip";
+constexpr auto kLegacyArtifactName = "CloverGram-Windows-x64-Release";
+constexpr auto kInitialCheckDelayMs = 15 * 1000;
+constexpr auto kCheckIntervalMs = 6 * 60 * 60 * 1000;
+
+struct UpdaterConfig {
+	QString token;
+	bool autoCheck = true;
+	bool autoInstall = false;
+};
+
+struct ReleaseInfo {
+	QString tag;
+	QString commit;
+	QString shortSha;
+	QString exeSha256;
+	QString zipSha256;
+	QString builtAt;
+	QString zipUrl;
+	qint64 zipSize = 0;
+	bool zipOctet = true;
+};
 
 [[nodiscard]] QString ConfigPath() {
 	const auto working = cWorkingDir();
@@ -52,30 +80,31 @@ constexpr auto kAssetName = "CloverGram-Windows-x64-Release";
 	return working + u"tdata/clover_updater.json"_q;
 }
 
-[[nodiscard]] QString LoadToken() {
+[[nodiscard]] UpdaterConfig LoadConfig() {
+	UpdaterConfig cfg;
 	const auto path = ConfigPath();
 	if (path.isEmpty()) {
-		return QString();
+		return cfg;
 	}
 	QFile f(path);
 	if (!f.open(QIODevice::ReadOnly)) {
-		return QString();
+		return cfg;
 	}
 	const auto doc = QJsonDocument::fromJson(f.readAll());
 	if (!doc.isObject()) {
-		return QString();
+		return cfg;
 	}
-	return doc.object().value(u"token"_q).toString().trimmed();
+	const auto obj = doc.object();
+	cfg.token = obj.value(u"token"_q).toString().trimmed();
+	cfg.autoCheck = obj.value(u"autoCheck"_q).toBool(true);
+	cfg.autoInstall = obj.value(u"autoInstall"_q).toBool(false);
+	return cfg;
 }
 
-[[nodiscard]] bool SaveToken(const QString &token) {
+[[nodiscard]] bool SaveConfig(const UpdaterConfig &cfg) {
 	const auto path = ConfigPath();
 	if (path.isEmpty()) {
 		return false;
-	}
-	const auto trimmed = token.trimmed();
-	if (trimmed.isEmpty()) {
-		return !QFile::exists(path) || QFile::remove(path);
 	}
 	QDir().mkpath(QFileInfo(path).absolutePath());
 	QSaveFile f(path);
@@ -83,7 +112,11 @@ constexpr auto kAssetName = "CloverGram-Windows-x64-Release";
 		return false;
 	}
 	QJsonObject obj;
-	obj.insert(u"token"_q, trimmed);
+	if (!cfg.token.trimmed().isEmpty()) {
+		obj.insert(u"token"_q, cfg.token.trimmed());
+	}
+	obj.insert(u"autoCheck"_q, cfg.autoCheck);
+	obj.insert(u"autoInstall"_q, cfg.autoInstall);
 	const auto bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
 	return (f.write(bytes) == bytes.size()) && f.commit();
 }
@@ -91,6 +124,38 @@ constexpr auto kAssetName = "CloverGram-Windows-x64-Release";
 [[nodiscard]] QString FormatSize(qint64 bytes) {
 	return u"%1 MiB"_q.arg(
 		QString::number(bytes / (1024.0 * 1024.0), 'f', 1));
+}
+
+[[nodiscard]] QString ShortHash(const QString &hex) {
+	return hex.size() >= 10 ? hex.left(10) : hex;
+}
+
+[[nodiscard]] QString ComputeFileSha256(const QString &filePath) {
+	QFile f(filePath);
+	if (!f.open(QIODevice::ReadOnly)) {
+		return QString();
+	}
+	QCryptographicHash hash(QCryptographicHash::Sha256);
+	if (!hash.addData(&f)) {
+		return QString();
+	}
+	return QString::fromLatin1(hash.result().toHex()).toLower();
+}
+
+void ComputeFileSha256Async(
+		const QString &filePath,
+		std::function<void(QString)> done) {
+	std::thread([filePath, done = std::move(done)]() mutable {
+		auto hex = ComputeFileSha256(filePath);
+		if (auto *app = QCoreApplication::instance()) {
+			QMetaObject::invokeMethod(
+				app,
+				[hex = std::move(hex), done = std::move(done)]() mutable {
+					done(std::move(hex));
+				},
+				Qt::QueuedConnection);
+		}
+	}).detach();
 }
 
 [[nodiscard]] QNetworkRequest MakeGithubRequest(
@@ -112,9 +177,123 @@ constexpr auto kAssetName = "CloverGram-Windows-x64-Release";
 	return req;
 }
 
+[[nodiscard]] QString &SkippedHash() {
+	static QString value;
+	return value;
+}
+
+void ParseReleaseJson(
+		const QJsonObject &releaseObj,
+		QString *outManifestUrl,
+		ReleaseInfo *outInfo) {
+	outInfo->tag = releaseObj.value(u"tag_name"_q).toString();
+	const auto assets = releaseObj.value(u"assets"_q).toArray();
+	for (const auto &v : assets) {
+		const auto a = v.toObject();
+		const auto name = a.value(u"name"_q).toString();
+		if (name == QString::fromLatin1(kManifestName)) {
+			*outManifestUrl = a.value(u"url"_q).toString();
+		} else if (name == QString::fromLatin1(kZipName)
+				|| (outInfo->zipUrl.isEmpty()
+					&& name.endsWith(u".zip"_q, Qt::CaseInsensitive))) {
+			outInfo->zipUrl = a.value(u"url"_q).toString();
+			outInfo->zipSize = a.value(u"size"_q).toInteger();
+			outInfo->zipOctet = true;
+			const auto digest = a.value(u"digest"_q).toString();
+			if (digest.startsWith(u"sha256:"_q, Qt::CaseInsensitive)) {
+				outInfo->zipSha256 = digest.mid(7).trimmed().toLower();
+			}
+		}
+	}
+}
+
+void ApplyManifest(const QByteArray &data, ReleaseInfo *info) {
+	const auto doc = QJsonDocument::fromJson(data);
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto obj = doc.object();
+	if (const auto c = obj.value(u"commit"_q).toString(); !c.isEmpty()) {
+		info->commit = c;
+	}
+	if (const auto s = obj.value(u"short"_q).toString(); !s.isEmpty()) {
+		info->shortSha = s;
+	} else if (!info->commit.isEmpty()) {
+		info->shortSha = info->commit.left(7);
+	}
+	if (const auto e = obj.value(u"exe_sha256"_q).toString(); !e.isEmpty()) {
+		info->exeSha256 = e.trimmed().toLower();
+	}
+	if (const auto z = obj.value(u"zip_sha256"_q).toString(); !z.isEmpty()) {
+		info->zipSha256 = z.trimmed().toLower();
+	}
+	if (const auto sz = obj.value(u"zip_size"_q).toInteger(); sz > 0) {
+		info->zipSize = sz;
+	}
+	info->builtAt = obj.value(u"built_at"_q).toString();
+}
+
+void FetchLatestReleaseInfo(
+		QNetworkAccessManager *net,
+		const QString &token,
+		std::function<void(ReleaseInfo, QString, int)> done) {
+	const auto url = u"https://api.github.com/repos/%1/releases/latest"_q.arg(
+		QString::fromLatin1(kRepo));
+	auto *reply = net->get(MakeGithubRequest(url, token));
+	QObject::connect(reply, &QNetworkReply::finished, net, [net, reply, token, done = std::move(done)]() mutable {
+		reply->deleteLater();
+		const auto code = reply->attribute(
+			QNetworkRequest::HttpStatusCodeAttribute).toInt();
+		const auto body = reply->readAll();
+		if (code == 401 || code == 403) {
+			done({}, u"GitHub token required for private repo."_q, code);
+			return;
+		}
+		if (code == 404) {
+			done({}, u"No release published yet."_q, code);
+			return;
+		}
+		if (reply->error() != QNetworkReply::NoError || code != 200) {
+			done({}, reply->errorString(), code);
+			return;
+		}
+		const auto obj = QJsonDocument::fromJson(body).object();
+		QString manifestUrl;
+		ReleaseInfo info;
+		ParseReleaseJson(obj, &manifestUrl, &info);
+		if (info.zipUrl.isEmpty()) {
+			done({}, u"No Windows zip asset in latest release."_q, 404);
+			return;
+		}
+		if (manifestUrl.isEmpty()) {
+			done(std::move(info), QString(), 200);
+			return;
+		}
+		auto *mReply = net->get(MakeGithubRequest(manifestUrl, token, true));
+		QObject::connect(mReply, &QNetworkReply::finished, net, [mReply, info, done = std::move(done)]() mutable {
+			mReply->deleteLater();
+			const auto mCode = mReply->attribute(
+				QNetworkRequest::HttpStatusCodeAttribute).toInt();
+			if (mReply->error() == QNetworkReply::NoError && mCode == 200) {
+				ApplyManifest(mReply->readAll(), &info);
+			}
+			done(std::move(info), QString(), 200);
+		});
+	});
+}
+
 class UpdaterBox final : public Ui::BoxContent {
 public:
-	UpdaterBox(QWidget *) {
+	UpdaterBox(
+		QWidget *,
+		std::optional<ReleaseInfo> prefetched = std::nullopt,
+		QString localExeHash = QString(),
+		bool startImmediately = false,
+		bool compactPrompt = false)
+	: _prefetched(std::move(prefetched))
+	, _localExeHash(std::move(localExeHash))
+	, _startImmediately(startImmediately)
+	, _compactPrompt(compactPrompt) {
 	}
 
 	~UpdaterBox() override {
@@ -127,6 +306,8 @@ public:
 protected:
 	void prepare() override {
 		setNoContentMargin(true);
+		const auto cfg = LoadConfig();
+
 		auto *panel = new QWidget(this);
 		panel->setObjectName(QString::fromLatin1("updPanel"));
 		panel->setStyleSheet(QString::fromLatin1(
@@ -134,6 +315,7 @@ protected:
 			"QLabel { color: #e5e5e7; font-size: 13px; }"
 			"QLabel#updTitle { font-size: 16px; font-weight: 600; color: #f2f2f4; }"
 			"QLabel#updMuted { color: #8e8e93; font-size: 12px; }"
+			"QLabel#updHash { color: #a1a1a6; font-size: 11px; font-family: Consolas, monospace; }"
 			"QLabel#updErr { color: #ff6b6b; font-size: 12px; }"
 			"QLineEdit { background-color: #242426; color: #f2f2f4; "
 			"border: 1px solid #343438; border-radius: 6px; padding: 7px 10px; "
@@ -158,27 +340,22 @@ protected:
 		layout->setContentsMargins(20, 18, 20, 18);
 		layout->setSpacing(10);
 
-		auto *title = new QLabel(u"Updates"_q, panel);
+		auto *title = new QLabel(
+			_compactPrompt ? u"Update CloverGram"_q : u"Updates"_q,
+			panel);
 		title->setObjectName(QString::fromLatin1("updTitle"));
 		layout->addWidget(title);
-
-		auto *tokenRow = new QHBoxLayout();
-		tokenRow->setSpacing(6);
-		_tokenEdit = new QLineEdit(panel);
-		_tokenEdit->setEchoMode(QLineEdit::Password);
-		_tokenEdit->setPlaceholderText(u"GitHub token (private repo)"_q);
-		_tokenEdit->setText(LoadToken());
-		auto *showCheck = new QCheckBox(u"Show"_q, panel);
-		auto *saveBtn = new QPushButton(u"Save"_q, panel);
-		tokenRow->addWidget(_tokenEdit, 1);
-		tokenRow->addWidget(showCheck);
-		tokenRow->addWidget(saveBtn);
-		layout->addLayout(tokenRow);
 
 		_status = new QLabel(u"Ready."_q, panel);
 		_status->setObjectName(QString::fromLatin1("updMuted"));
 		_status->setWordWrap(true);
 		layout->addWidget(_status);
+
+		_hashLabel = new QLabel(panel);
+		_hashLabel->setObjectName(QString::fromLatin1("updHash"));
+		_hashLabel->setWordWrap(true);
+		_hashLabel->hide();
+		layout->addWidget(_hashLabel);
 
 		_progress = new QProgressBar(panel);
 		_progress->setRange(0, 100);
@@ -187,12 +364,51 @@ protected:
 		_progress->hide();
 		layout->addWidget(_progress);
 
+		auto *settingsWrap = new QWidget(panel);
+		auto *settingsLayout = new QVBoxLayout(settingsWrap);
+		settingsLayout->setContentsMargins(0, 2, 0, 0);
+		settingsLayout->setSpacing(8);
+
+		auto *tokenRow = new QHBoxLayout();
+		tokenRow->setSpacing(6);
+		_tokenEdit = new QLineEdit(settingsWrap);
+		_tokenEdit->setEchoMode(QLineEdit::Password);
+		_tokenEdit->setPlaceholderText(u"GitHub token (private repo)"_q);
+		_tokenEdit->setText(cfg.token);
+		auto *showCheck = new QCheckBox(u"Show"_q, settingsWrap);
+		auto *saveBtn = new QPushButton(u"Save"_q, settingsWrap);
+		tokenRow->addWidget(_tokenEdit, 1);
+		tokenRow->addWidget(showCheck);
+		tokenRow->addWidget(saveBtn);
+		settingsLayout->addLayout(tokenRow);
+
+		auto *optsRow = new QHBoxLayout();
+		optsRow->setSpacing(14);
+		_autoCheckBox = new QCheckBox(u"Auto-check"_q, settingsWrap);
+		_autoCheckBox->setChecked(cfg.autoCheck);
+		_autoInstallBox = new QCheckBox(u"Auto-install"_q, settingsWrap);
+		_autoInstallBox->setChecked(cfg.autoInstall);
+		optsRow->addWidget(_autoCheckBox);
+		optsRow->addWidget(_autoInstallBox);
+		optsRow->addStretch();
+		settingsLayout->addLayout(optsRow);
+
+		if (_compactPrompt) {
+			settingsWrap->hide();
+		}
+		layout->addWidget(settingsWrap);
+
 		auto *btnRow = new QHBoxLayout();
 		btnRow->setSpacing(8);
 		_checkBtn = new QPushButton(u"Check"_q, panel);
-		_installBtn = new QPushButton(u"Install"_q, panel);
+		_installBtn = new QPushButton(u"Update"_q, panel);
 		_installBtn->hide();
-		auto *closeBtn = new QPushButton(u"Close"_q, panel);
+		if (_compactPrompt) {
+			_checkBtn->hide();
+		}
+		auto *closeBtn = new QPushButton(
+			_compactPrompt ? u"Later"_q : u"Close"_q,
+			panel);
 		btnRow->addWidget(_checkBtn);
 		btnRow->addWidget(_installBtn);
 		btnRow->addStretch();
@@ -203,32 +419,58 @@ protected:
 
 		_syncHeight = [this, panel, layout] {
 			layout->activate();
-			setDimensions(440, std::max(175, layout->sizeHint().height()), true);
+			setDimensions(440, std::max(145, layout->sizeHint().height()), true);
 			panel->setGeometry(rect());
 		};
 
 		connect(showCheck, &QCheckBox::toggled, this, [this](bool shown) {
 			_tokenEdit->setEchoMode(shown ? QLineEdit::Normal : QLineEdit::Password);
 		});
-		connect(saveBtn, &QPushButton::clicked, this, [this] {
-			setStatus(
-				SaveToken(_tokenEdit->text()) ? u"Token saved."_q : u"Save failed."_q,
-				false);
+		const auto persistCfg = [this] {
+			return SaveConfig({
+				.token = _tokenEdit->text().trimmed(),
+				.autoCheck = _autoCheckBox->isChecked(),
+				.autoInstall = _autoInstallBox->isChecked(),
+			});
+		};
+		connect(saveBtn, &QPushButton::clicked, this, [this, persistCfg] {
+			setStatus(persistCfg() ? u"Saved."_q : u"Save failed."_q, false);
 		});
-		connect(_checkBtn, &QPushButton::clicked, this, [this] {
-			SaveToken(_tokenEdit->text());
+		connect(_autoCheckBox, &QCheckBox::toggled, this, [persistCfg] {
+			persistCfg();
+		});
+		connect(_autoInstallBox, &QCheckBox::toggled, this, [persistCfg] {
+			persistCfg();
+		});
+		connect(_checkBtn, &QPushButton::clicked, this, [this, persistCfg] {
+			persistCfg();
 			checkLatest();
 		});
 		connect(_installBtn, &QPushButton::clicked, this, [this] {
 			downloadAndApply();
 		});
 		connect(closeBtn, &QPushButton::clicked, this, [this] {
+			if (_compactPrompt && !_release.exeSha256.isEmpty()) {
+				SkippedHash() = _release.exeSha256;
+			}
 			closeBox();
 		});
 
 		_panel = panel;
 		_syncHeight();
 		panel->show();
+
+		if (_prefetched.has_value()) {
+			_release = *_prefetched;
+			showUpdateAvailable();
+			if (_startImmediately) {
+				QTimer::singleShot(150, this, [this] {
+					downloadAndApply();
+				});
+			}
+		} else {
+			checkLatest();
+		}
 	}
 
 	void resizeEvent(QResizeEvent *e) override {
@@ -249,69 +491,85 @@ private:
 		}
 	}
 
+	void showHashLine(const QString &text) {
+		_hashLabel->setText(text);
+		_hashLabel->setVisible(!text.isEmpty());
+		if (_syncHeight) {
+			_syncHeight();
+		}
+	}
+
+	void showUpdateAvailable() {
+		const auto label = !_release.shortSha.isEmpty()
+			? _release.shortSha
+			: _release.tag;
+		_installBtn->show();
+		_installBtn->setEnabled(true);
+		setStatus(
+			u"New build %1 (%2) ready."_q.arg(label, FormatSize(_release.zipSize)),
+			false);
+		if (!_release.exeSha256.isEmpty() && !_localExeHash.isEmpty()) {
+			showHashLine(
+				u"SHA-256: %1 -> %2"_q.arg(
+					ShortHash(_localExeHash),
+					ShortHash(_release.exeSha256)));
+		} else if (!_release.exeSha256.isEmpty()) {
+			showHashLine(u"SHA-256: %1"_q.arg(ShortHash(_release.exeSha256)));
+		} else if (!_release.zipSha256.isEmpty()) {
+			showHashLine(u"ZIP SHA-256: %1"_q.arg(ShortHash(_release.zipSha256)));
+		}
+	}
+
 	void checkLatest() {
 		if (_reply) {
 			_reply->abort();
 			_reply->deleteLater();
 		}
 		_installBtn->hide();
-		_downloadUrl.clear();
-		_downloadOctet = false;
 		_checkBtn->setEnabled(false);
 		_progress->hide();
-		setStatus(u"Checking GitHub..."_q, false);
+		showHashLine(QString());
+		setStatus(u"Hashing local binary & checking GitHub..."_q, false);
 
 		const auto token = _tokenEdit->text().trimmed();
-		const auto url = u"https://api.github.com/repos/%1/releases/latest"_q.arg(
-			QString::fromLatin1(kRepo));
-		auto *reply = _net->get(MakeGithubRequest(url, token));
-		_reply = reply;
-		connect(reply, &QNetworkReply::finished, this, [this, reply, token] {
-			reply->deleteLater();
-			if (_reply == reply) {
-				_reply = nullptr;
-			}
-			const auto code = reply->attribute(
-				QNetworkRequest::HttpStatusCodeAttribute).toInt();
-			const auto body = reply->readAll();
-			if (code == 404) {
-				checkLatestCiArtifact(token);
+		const auto exePath = QCoreApplication::applicationFilePath();
+		QPointer<UpdaterBox> self(this);
+		ComputeFileSha256Async(exePath, [self, token](QString localHash) {
+			if (!self) {
 				return;
 			}
-			_checkBtn->setEnabled(true);
-			if (code == 401 || code == 403) {
-				setStatus(u"GitHub auth failed (token required for private repo)."_q, true);
-				return;
-			}
-			if (reply->error() != QNetworkReply::NoError || code != 200) {
-				setStatus(reply->errorString(), true);
-				return;
-			}
-			const auto obj = QJsonDocument::fromJson(body).object();
-			const auto tag = obj.value(u"tag_name"_q).toString();
-			const auto assets = obj.value(u"assets"_q).toArray();
-			QString assetUrl;
-			qint64 assetSize = 0;
-			for (const auto &v : assets) {
-				const auto a = v.toObject();
-				const auto name = a.value(u"name"_q).toString();
-				if (name.endsWith(u".zip"_q, Qt::CaseInsensitive)) {
-					assetUrl = a.value(u"url"_q).toString();
-					assetSize = a.value(u"size"_q).toInteger();
-					break;
-				}
-			}
-			if (assetUrl.isEmpty()) {
-				checkLatestCiArtifact(token);
-				return;
-			}
-			_downloadUrl = assetUrl;
-			_downloadOctet = true;
-			_label = tag;
-			_installBtn->show();
-			setStatus(
-				u"Release %1 (%2) ready."_q.arg(tag, FormatSize(assetSize)),
-				false);
+			self->_localExeHash = std::move(localHash);
+			FetchLatestReleaseInfo(
+				self->_net,
+				token,
+				[self, token](ReleaseInfo info, QString err, int code) {
+					if (!self) {
+						return;
+					}
+					if (!err.isEmpty()) {
+						if (code == 404) {
+							self->checkLatestCiArtifact(token);
+							return;
+						}
+						self->_checkBtn->setEnabled(true);
+						self->setStatus(err, true);
+						return;
+					}
+					self->_checkBtn->setEnabled(true);
+					self->_release = std::move(info);
+					if (!self->_release.exeSha256.isEmpty()
+						&& !self->_localExeHash.isEmpty()
+						&& self->_release.exeSha256 == self->_localExeHash) {
+						const auto label = !self->_release.shortSha.isEmpty()
+							? self->_release.shortSha
+							: self->_release.tag;
+						self->setStatus(u"Up to date (%1)."_q.arg(label), false);
+						self->showHashLine(
+							u"SHA-256: %1"_q.arg(ShortHash(self->_localExeHash)));
+						return;
+					}
+					self->showUpdateAvailable();
+				});
 		});
 	}
 
@@ -344,12 +602,12 @@ private:
 				.toArray();
 			if (runs.isEmpty()) {
 				_checkBtn->setEnabled(true);
-				setStatus(u"No successful builds found."_q, true);
+				setStatus(u"No releases or successful builds found."_q, true);
 				return;
 			}
 			const auto run = runs[0].toObject();
 			const auto runId = run.value(u"id"_q).toInteger();
-			const auto sha = run.value(u"head_sha"_q).toString().left(7);
+			const auto sha = run.value(u"head_sha"_q).toString();
 			const auto artifactsUrl = u"https://api.github.com/repos/%1/actions/runs/%2/artifacts"_q
 				.arg(QString::fromLatin1(kRepo))
 				.arg(runId);
@@ -374,15 +632,17 @@ private:
 					.toArray();
 				for (const auto &v : arts) {
 					const auto a = v.toObject();
-					if (a.value(u"name"_q).toString() == QString::fromLatin1(kAssetName)) {
-						_downloadUrl = a.value(u"archive_download_url"_q).toString();
-						_downloadOctet = false;
-						_label = sha;
-						const auto sz = a.value(u"size_in_bytes"_q).toInteger();
-						_installBtn->show();
-						setStatus(
-							u"Build %1 (%2) ready."_q.arg(sha, FormatSize(sz)),
-							false);
+					if (a.value(u"name"_q).toString()
+							== QString::fromLatin1(kLegacyArtifactName)) {
+						_release = ReleaseInfo{
+							.tag = u"ci"_q,
+							.commit = sha,
+							.shortSha = sha.left(7),
+							.zipUrl = a.value(u"archive_download_url"_q).toString(),
+							.zipSize = a.value(u"size_in_bytes"_q).toInteger(),
+							.zipOctet = false,
+						};
+						showUpdateAvailable();
 						return;
 					}
 				}
@@ -392,7 +652,7 @@ private:
 	}
 
 	void downloadAndApply() {
-		if (_downloadUrl.isEmpty()) {
+		if (_release.zipUrl.isEmpty()) {
 			return;
 		}
 		_installBtn->setEnabled(false);
@@ -400,7 +660,10 @@ private:
 		_progress->setRange(0, 100);
 		_progress->setValue(0);
 		_progress->show();
-		setStatus(u"Downloading %1..."_q.arg(_label), false);
+		const auto label = !_release.shortSha.isEmpty()
+			? _release.shortSha
+			: _release.tag;
+		setStatus(u"Downloading %1..."_q.arg(label), false);
 
 		const auto appDir = QCoreApplication::applicationDirPath();
 		const auto zipPath = appDir + u"/_clover_update.zip"_q;
@@ -413,7 +676,7 @@ private:
 		}
 
 		const auto token = _tokenEdit->text().trimmed();
-		auto *reply = _net->get(MakeGithubRequest(_downloadUrl, token, _downloadOctet));
+		auto *reply = _net->get(MakeGithubRequest(_release.zipUrl, token, _release.zipOctet));
 		_reply = reply;
 		connect(reply, &QNetworkReply::readyRead, this, [reply, file] {
 			file->write(reply->readAll());
@@ -451,67 +714,176 @@ private:
 				setStatus(u"Failed to finalize archive."_q, true);
 				return;
 			}
-			setStatus(u"Extracting..."_q, false);
-			const auto stageDir = appDir + u"/_update_staging"_q;
-			QDir(stageDir).removeRecursively();
-			const auto psCmd = u"Expand-Archive -LiteralPath '%1' -DestinationPath '%2' -Force"_q
-				.arg(QString(zipPath).replace(QLatin1Char('\''), u"''"_q))
-				.arg(QString(stageDir).replace(QLatin1Char('\''), u"''"_q));
-			const auto ec = QProcess::execute(
-				u"powershell.exe"_q,
-				{ u"-NoProfile"_q, u"-Command"_q, psCmd });
-			QFile::remove(zipPath);
-			if (ec != 0 || !QFile::exists(stageDir + u"/CloverGram.exe"_q)) {
+
+			setStatus(u"Verifying SHA-256..."_q, false);
+			const auto expectedZip = _release.zipSha256;
+			const auto expectedExe = _release.exeSha256;
+			QPointer<UpdaterBox> self(this);
+			ComputeFileSha256Async(zipPath, [self, appDir, zipPath, expectedZip, expectedExe](QString actualZip) {
+				if (!self) {
+					QFile::remove(zipPath);
+					return;
+				}
+				if (!expectedZip.isEmpty() && actualZip != expectedZip) {
+					QFile::remove(zipPath);
+					self->_installBtn->setEnabled(true);
+					self->_checkBtn->setEnabled(true);
+					self->setStatus(u"SHA-256 mismatch (archive). Aborted."_q, true);
+					self->showHashLine(
+						u"Expected %1, got %2"_q.arg(
+							ShortHash(expectedZip),
+							ShortHash(actualZip)));
+					return;
+				}
+
+				self->setStatus(u"Extracting..."_q, false);
+				const auto stageDir = appDir + u"/_update_staging"_q;
 				QDir(stageDir).removeRecursively();
-				_installBtn->setEnabled(true);
-				_checkBtn->setEnabled(true);
-				setStatus(u"Extract failed (archive invalid)."_q, true);
-				return;
-			}
+				const auto psCmd = u"Expand-Archive -LiteralPath '%1' -DestinationPath '%2' -Force"_q
+					.arg(QString(zipPath).replace(QLatin1Char('\''), u"''"_q))
+					.arg(QString(stageDir).replace(QLatin1Char('\''), u"''"_q));
+				const auto ec = QProcess::execute(
+					u"powershell.exe"_q,
+					{ u"-NoProfile"_q, u"-Command"_q, psCmd });
+				QFile::remove(zipPath);
+				const auto stagedExe = stageDir + u"/CloverGram.exe"_q;
+				if (ec != 0 || !QFile::exists(stagedExe)) {
+					QDir(stageDir).removeRecursively();
+					self->_installBtn->setEnabled(true);
+					self->_checkBtn->setEnabled(true);
+					self->setStatus(u"Extract failed (archive invalid)."_q, true);
+					return;
+				}
 
-			// Swap only binaries & modules — never touch tdata\ or *.ckey.
-			const auto pid = QCoreApplication::applicationPid();
-			const auto scriptPath = appDir + u"/_apply_update.cmd"_q;
-			QFile script(scriptPath);
-			if (!script.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-				_installBtn->setEnabled(true);
-				_checkBtn->setEnabled(true);
-				setStatus(u"Cannot write update script."_q, true);
-				return;
-			}
-			const auto cmdBody = u"@echo off\r\n"
-				"setlocal\r\n"
-				"set \"DIR=%~dp0\"\r\n"
-				":wait\r\n"
-				"tasklist /FI \"PID eq %1\" 2>NUL | find \"%1\" >NUL && (timeout /t 1 /nobreak >NUL & goto wait)\r\n"
-				"if exist \"%DIR%_update_staging\\CloverGram.exe\" copy /Y \"%DIR%_update_staging\\CloverGram.exe\" \"%DIR%CloverGram.exe\" >NUL\r\n"
-				"if exist \"%DIR%_update_staging\\TgWsProxy_windows.exe\" copy /Y \"%DIR%_update_staging\\TgWsProxy_windows.exe\" \"%DIR%TgWsProxy_windows.exe\" >NUL\r\n"
-				"if exist \"%DIR%_update_staging\\modules\" xcopy /E /I /Y \"%DIR%_update_staging\\modules\" \"%DIR%modules\" >NUL\r\n"
-				"rmdir /S /Q \"%DIR%_update_staging\" >NUL 2>&1\r\n"
-				"start \"\" \"%DIR%CloverGram.exe\"\r\n"
-				"del \"%~f0\" >NUL 2>&1\r\n"_q.arg(pid);
-			script.write(cmdBody.toUtf8());
-			script.close();
+				if (!expectedExe.isEmpty()) {
+					const auto actualExe = ComputeFileSha256(stagedExe);
+					if (actualExe != expectedExe) {
+						QDir(stageDir).removeRecursively();
+						self->_installBtn->setEnabled(true);
+						self->_checkBtn->setEnabled(true);
+						self->setStatus(u"SHA-256 mismatch (CloverGram.exe). Aborted."_q, true);
+						self->showHashLine(
+							u"Expected %1, got %2"_q.arg(
+								ShortHash(expectedExe),
+								ShortHash(actualExe)));
+						return;
+					}
+				}
 
-			QProcess::startDetached(u"cmd.exe"_q, { u"/C"_q, scriptPath });
-			closeBox();
-			Core::Quit();
+				// Swap only binaries & modules — never touch tdata\ or *.ckey.
+				const auto pid = QCoreApplication::applicationPid();
+				const auto scriptPath = appDir + u"/_apply_update.cmd"_q;
+				QFile script(scriptPath);
+				if (!script.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+					QDir(stageDir).removeRecursively();
+					self->_installBtn->setEnabled(true);
+					self->_checkBtn->setEnabled(true);
+					self->setStatus(u"Cannot write update script."_q, true);
+					return;
+				}
+				const auto cmdBody = u"@echo off\r\n"
+					"setlocal\r\n"
+					"set \"DIR=%~dp0\"\r\n"
+					":wait\r\n"
+					"tasklist /FI \"PID eq %1\" 2>NUL | find \"%1\" >NUL && (timeout /t 1 /nobreak >NUL & goto wait)\r\n"
+					"if exist \"%DIR%_update_staging\\CloverGram.exe\" copy /Y \"%DIR%_update_staging\\CloverGram.exe\" \"%DIR%CloverGram.exe\" >NUL\r\n"
+					"if exist \"%DIR%_update_staging\\TgWsProxy_windows.exe\" copy /Y \"%DIR%_update_staging\\TgWsProxy_windows.exe\" \"%DIR%TgWsProxy_windows.exe\" >NUL\r\n"
+					"if exist \"%DIR%_update_staging\\modules\" xcopy /E /I /Y \"%DIR%_update_staging\\modules\" \"%DIR%modules\" >NUL\r\n"
+					"rmdir /S /Q \"%DIR%_update_staging\" >NUL 2>&1\r\n"
+					"start \"\" \"%DIR%CloverGram.exe\"\r\n"
+					"del \"%~f0\" >NUL 2>&1\r\n"_q.arg(pid);
+				script.write(cmdBody.toUtf8());
+				script.close();
+
+				QProcess::startDetached(u"cmd.exe"_q, { u"/C"_q, scriptPath });
+				self->closeBox();
+				Core::Quit();
+			});
 		});
 	}
 
 	QWidget *_panel = nullptr;
 	QLineEdit *_tokenEdit = nullptr;
+	QCheckBox *_autoCheckBox = nullptr;
+	QCheckBox *_autoInstallBox = nullptr;
 	QLabel *_status = nullptr;
+	QLabel *_hashLabel = nullptr;
 	QProgressBar *_progress = nullptr;
 	QPushButton *_checkBtn = nullptr;
 	QPushButton *_installBtn = nullptr;
 	QNetworkAccessManager *_net = nullptr;
 	QPointer<QNetworkReply> _reply;
-	QString _downloadUrl;
-	bool _downloadOctet = false;
-	QString _label;
+	ReleaseInfo _release;
+	std::optional<ReleaseInfo> _prefetched;
+	QString _localExeHash;
+	bool _startImmediately = false;
+	bool _compactPrompt = false;
 	std::function<void()> _syncHeight;
 };
+
+struct AutoCheckState {
+	std::weak_ptr<Ui::Show> show;
+	QNetworkAccessManager *net = nullptr;
+	QTimer *timer = nullptr;
+	bool checking = false;
+};
+
+[[nodiscard]] AutoCheckState &GetAutoState() {
+	static AutoCheckState state;
+	return state;
+}
+
+void RunSilentCheck() {
+	auto &state = GetAutoState();
+	if (state.checking || !state.net) {
+		return;
+	}
+	const auto cfg = LoadConfig();
+	if (!cfg.autoCheck) {
+		return;
+	}
+	const auto show = state.show.lock();
+	if (!show || !show->valid()) {
+		return;
+	}
+	state.checking = true;
+	const auto token = cfg.token;
+	const auto autoInstall = cfg.autoInstall;
+	const auto exePath = QCoreApplication::applicationFilePath();
+
+	ComputeFileSha256Async(exePath, [token, autoInstall](QString localHash) {
+		auto &st = GetAutoState();
+		if (!st.net || localHash.isEmpty()) {
+			st.checking = false;
+			return;
+		}
+		FetchLatestReleaseInfo(
+			st.net,
+			token,
+			[localHash, autoInstall](ReleaseInfo info, QString err, int) {
+				auto &s = GetAutoState();
+				s.checking = false;
+				if (!err.isEmpty() || info.exeSha256.isEmpty()) {
+					return;
+				}
+				if (info.exeSha256 == localHash) {
+					return;
+				}
+				if (info.exeSha256 == SkippedHash()) {
+					return;
+				}
+				const auto currentShow = s.show.lock();
+				if (!currentShow || !currentShow->valid()) {
+					return;
+				}
+				currentShow->show(Box<UpdaterBox>(
+					std::move(info),
+					std::move(localHash),
+					autoInstall,
+					!autoInstall));
+			});
+	});
+}
 
 } // namespace
 
@@ -520,6 +892,32 @@ void ShowUpdaterDialog(std::shared_ptr<Ui::Show> show) {
 		return;
 	}
 	show->show(Box<UpdaterBox>());
+}
+
+void StartAutoCheck(std::shared_ptr<Ui::Show> show) {
+	if (!show || !show->valid()) {
+		return;
+	}
+	auto &state = GetAutoState();
+	state.show = show;
+	if (!state.net) {
+		if (auto *app = QCoreApplication::instance()) {
+			state.net = new QNetworkAccessManager(app);
+		}
+	}
+	if (!state.timer) {
+		if (auto *app = QCoreApplication::instance()) {
+			state.timer = new QTimer(app);
+			state.timer->setInterval(kCheckIntervalMs);
+			QObject::connect(state.timer, &QTimer::timeout, app, [] {
+				RunSilentCheck();
+			});
+			state.timer->start();
+			QTimer::singleShot(kInitialCheckDelayMs, app, [] {
+				RunSilentCheck();
+			});
+		}
+	}
 }
 
 } // namespace HoursGram::Updater

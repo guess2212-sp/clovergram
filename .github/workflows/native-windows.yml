@@ -18,7 +18,7 @@ on:
 
 permissions:
   actions: write
-  contents: read
+  contents: write
 
 concurrency:
   group: windows-build-${{ github.ref }}
@@ -528,6 +528,69 @@ jobs:
           path: out/${{ env.BUILD_CONFIGURATION }}/
           if-no-files-found: error
           retention-days: 7
+
+      - name: Publish GitHub Release (Windows x64)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.BUILD_CONFIGURATION == 'Release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP 'clover-release'
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+
+          $buildDir = "out/$env:BUILD_CONFIGURATION"
+          $zipPath = Join-Path $stage 'CloverGram-Windows-x64.zip'
+          Compress-Archive -Path (Join-Path $buildDir '*') -DestinationPath $zipPath -CompressionLevel Optimal -Force
+
+          $exePath = Join-Path $buildDir 'CloverGram.exe'
+          $exeHash = (Get-FileHash -Algorithm SHA256 -Path $exePath).Hash.ToLowerInvariant()
+          $zipHash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
+          $zipSize = (Get-Item $zipPath).Length
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          $sizeMiB = [math]::Round($zipSize / 1MB, 1)
+
+          $shaPath = Join-Path $stage 'CloverGram-Windows-x64.sha256'
+          "$zipHash  CloverGram-Windows-x64.zip" | Set-Content -Path $shaPath -NoNewline -Encoding ascii
+
+          $manifestPath = Join-Path $stage 'latest.json'
+          [ordered]@{
+            tag = 'latest'
+            commit = $env:GITHUB_SHA
+            short = $shortSha
+            exe_sha256 = $exeHash
+            zip_sha256 = $zipHash
+            zip_size = $zipSize
+            built_at = $builtAt
+            asset = 'CloverGram-Windows-x64.zip'
+          } | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath -Encoding utf8
+
+          $notes = "Build $shortSha ($builtAt)`n`n- exe SHA-256: $exeHash`n- zip SHA-256: $zipHash`n- size: $sizeMiB MiB"
+          $exists = $false
+          $prevEap = $ErrorActionPreference
+          $ErrorActionPreference = 'Continue'
+          gh release view latest --repo $env:GITHUB_REPOSITORY 1>$null 2>$null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+          $global:LASTEXITCODE = 0
+          $ErrorActionPreference = $prevEap
+
+          if (-not $exists) {
+            gh release create latest $zipPath $shaPath $manifestPath `
+              --repo $env:GITHUB_REPOSITORY `
+              --target $env:GITHUB_SHA `
+              --title "CloverGram ($shortSha)" `
+              --notes $notes `
+              --latest
+          } else {
+            gh release upload latest $zipPath $shaPath $manifestPath --repo $env:GITHUB_REPOSITORY --clobber
+            gh release edit latest `
+              --repo $env:GITHUB_REPOSITORY `
+              --title "CloverGram ($shortSha)" `
+              --notes $notes `
+              --latest
+          }
 
       # The linker map turns addresses of a crash dump into function names.
       - name: Upload linker map

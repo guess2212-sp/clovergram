@@ -13,5 +13,6 @@ class Show;
 namespace HoursGram::Updater {
 
 void ShowUpdaterDialog(std::shared_ptr<Ui::Show> show);
+void StartAutoCheck(std::shared_ptr<Ui::Show> show);
 
 } // namespace HoursGram::Updater

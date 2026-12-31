@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/components/promo_suggestions.h"
 #include "data/data_thread.h"
 #include "export/export_manager.h"
+#include "hoursgram/updater/clover_updater.h"
 #include "intro/intro_widget.h"
 #include "lang/lang_hardcoded.h"
 #include "lang/lang_keys.h"
@@ -257,6 +258,7 @@ void Controller::setupSideBar() {
 	if (!isPrimary()) {
 		return;
 	}
+	HoursGram::Updater::StartAutoCheck(uiShow());
 	_sessionController->filtersMenuChanged(
 	) | rpl::on_next([=] {
 		sideBarChanged();
