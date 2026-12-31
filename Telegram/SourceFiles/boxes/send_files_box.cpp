@@ -92,9 +92,183 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QApplication>
 #include <QBuffer>
 #include <QDrag>
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtCore/QSaveFile>
+#include <QtGui/QColorSpace>
+#include <QtGui/QImageReader>
 
+#include "settings.h"
 
 namespace {
+
+[[nodiscard]] QString DeleteMetadataConfigPath() {
+	const auto working = cWorkingDir();
+	return working.isEmpty()
+		? QString()
+		: (working + u"tdata/clover_meta.json"_q);
+}
+
+[[nodiscard]] bool LoadDeleteMetadataDefault() {
+	const auto path = DeleteMetadataConfigPath();
+	if (path.isEmpty()) {
+		return false;
+	}
+	QFile f(path);
+	if (!f.open(QIODevice::ReadOnly)) {
+		return false;
+	}
+	const auto doc = QJsonDocument::fromJson(f.readAll());
+	if (!doc.isObject()) {
+		return false;
+	}
+	return doc.object().value(u"deleteMetadata"_q).toBool(false);
+}
+
+void SaveDeleteMetadataDefault(bool enabled) {
+	const auto path = DeleteMetadataConfigPath();
+	if (path.isEmpty()) {
+		return;
+	}
+	QDir().mkpath(QFileInfo(path).absolutePath());
+	QSaveFile f(path);
+	if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+		return;
+	}
+	QJsonObject obj;
+	obj.insert(u"deleteMetadata"_q, enabled);
+	const auto bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+	if (f.write(bytes) == bytes.size()) {
+		f.commit();
+	}
+}
+
+[[nodiscard]] bool IsStrippableImage(const Ui::PreparedFile &file) {
+	if (file.isSticker() || file.isVideoFile() || file.isGifv()) {
+		return false;
+	}
+	if (file.information) {
+		if (const auto img = std::get_if<Ui::PreparedFileInformation::Image>(
+				&file.information->media)) {
+			if (img->animated) {
+				return false;
+			}
+		}
+		const auto mime = file.information->filemime.toLower();
+		if (mime == u"image/jpeg"_q
+			|| mime == u"image/jpg"_q
+			|| mime == u"image/png"_q
+			|| mime == u"image/webp"_q
+			|| mime == u"image/bmp"_q
+			|| mime == u"image/tiff"_q) {
+			return true;
+		}
+	}
+	return (file.type == Ui::PreparedFile::Type::Photo);
+}
+
+[[nodiscard]] bool HasStrippableImages(const Ui::PreparedList &list) {
+	return ranges::any_of(list.files, IsStrippableImage);
+}
+
+void StripImageMetadata(Ui::PreparedFile &file) {
+	if (!IsStrippableImage(file)) {
+		return;
+	}
+	using ImageInfo = Ui::PreparedFileInformation::Image;
+	auto *imageInfo = file.information
+		? std::get_if<ImageInfo>(&file.information->media)
+		: nullptr;
+
+	QImage decoded;
+	if (imageInfo && !imageInfo->data.isNull()) {
+		decoded = imageInfo->data;
+	} else if (!file.content.isEmpty()) {
+		QByteArray copy = file.content;
+		QBuffer buf(&copy);
+		buf.open(QIODevice::ReadOnly);
+		QImageReader reader(&buf);
+		reader.setAutoTransform(true);
+		if (reader.imageCount() > 1) {
+			return;
+		}
+		decoded = reader.read();
+	} else if (!file.path.isEmpty()) {
+		QImageReader reader(file.path);
+		reader.setAutoTransform(true);
+		if (reader.imageCount() > 1) {
+			return;
+		}
+		decoded = reader.read();
+	}
+	if (decoded.isNull()) {
+		return;
+	}
+
+	const auto mime = file.information
+		? file.information->filemime.toLower()
+		: QString();
+	const auto isPng = (mime == u"image/png"_q)
+		|| (imageInfo && imageInfo->format.toLower() == "png");
+	const auto isWebp = (mime == u"image/webp"_q)
+		|| (imageInfo && imageInfo->format.toLower() == "webp");
+	const auto isBmp = (mime == u"image/bmp"_q)
+		|| (imageInfo && imageInfo->format.toLower() == "bmp");
+
+	const char *fmt = "JPEG";
+	auto outMime = u"image/jpeg"_q;
+	int quality = 94;
+	if (isPng) {
+		fmt = "PNG";
+		outMime = u"image/png"_q;
+		quality = -1;
+	} else if (isWebp) {
+		fmt = "WEBP";
+		outMime = u"image/webp"_q;
+		quality = 94;
+	} else if (isBmp) {
+		fmt = "BMP";
+		outMime = u"image/bmp"_q;
+		quality = -1;
+	}
+
+	auto clean = decoded.convertToFormat(
+		(decoded.hasAlphaChannel() && (isPng || isWebp))
+			? QImage::Format_ARGB32
+			: QImage::Format_RGB32);
+	clean.setColorSpace(QColorSpace());
+	for (const auto &key : clean.textKeys()) {
+		clean.setText(key, QString());
+	}
+
+	QByteArray cleanBytes;
+	QBuffer outBuf(&cleanBytes);
+	if (!outBuf.open(QIODevice::WriteOnly)
+		|| !clean.save(&outBuf, fmt, quality)
+		|| cleanBytes.isEmpty()) {
+		return;
+	}
+
+	file.content = cleanBytes;
+	file.size = cleanBytes.size();
+	file.path.clear();
+	file.originalDimensions = clean.size();
+	if (file.information) {
+		file.information->filemime = outMime;
+		if (imageInfo) {
+			imageInfo->data = clean;
+			imageInfo->bytes = cleanBytes;
+			imageInfo->format = QByteArray(fmt);
+		}
+	}
+	if (mime == u"image/tiff"_q && file.displayName.contains('.')) {
+		const auto dot = file.displayName.lastIndexOf('.');
+		file.displayName = file.displayName.left(dot) + u".jpg"_q;
+	}
+}
 
 constexpr auto kMaxMessageLength = 4096;
 constexpr auto kMaxDisplayNameLength = 64;
@@ -2245,6 +2419,16 @@ void SendFilesBox::setupSendWayControls() {
 		!_sendWay.current().sendImagesAsPhotos(),
 		_st.files.checkbox,
 		_st.files.check);
+	_deleteMetadata.create(
+		this,
+		u"Delete metadata"_q,
+		LoadDeleteMetadataDefault(),
+		_st.files.checkbox,
+		_st.files.check);
+	_deleteMetadata->checkedChanges(
+	) | rpl::on_next([](bool checked) {
+		SaveDeleteMetadataDefault(checked);
+	}, lifetime());
 
 	_sendWay.changes(
 	) | rpl::on_next([=](SendFilesWay value) {
@@ -2336,6 +2520,9 @@ void SendFilesBox::updateSendWayControls() {
 	_sendImagesAsPhotos->setText((_list.files.size() > 1)
 		? tr::lng_send_as_documents(tr::now)
 		: tr::lng_send_as_documents_one(tr::now));
+	if (_deleteMetadata) {
+		_deleteMetadata->setVisible(HasStrippableImages(_list));
+	}
 
 	_hintLabel->setVisible(
 		_show->session().settings().photoEditorHintShown()
@@ -2742,9 +2929,10 @@ void SendFilesBox::updateBoxSize() {
 		footerHeight += st::boxPhotoCaptionSkip + _caption->height();
 	}
 	footerHeight += _replyHeaderHeight.current();
-	const auto pairs = std::array<std::pair<RpWidget*, int>, 4>{ {
+	const auto pairs = std::array<std::pair<RpWidget*, int>, 5>{ {
 		{ _groupFiles.data(), st::boxPhotoCompressedSkip },
 		{ _sendImagesAsPhotos.data(), st::boxPhotoCompressedSkip },
+		{ _deleteMetadata.data(), st::boxPhotoCompressedSkip },
 		{ _wayRemember.data(), st::boxPhotoCompressedSkip },
 		{ _hintLabel.data(), st::editMediaLabelMargins.top() },
 	} };
@@ -2816,10 +3004,11 @@ void SendFilesBox::updateControlsGeometry() {
 			_aiButton->raise();
 		}
 	}
-	const auto pairs = std::array<std::pair<RpWidget*, int>, 4>{ {
+	const auto pairs = std::array<std::pair<RpWidget*, int>, 5>{ {
 		{ _hintLabel.data(), st::editMediaLabelMargins.top() },
 		{ _groupFiles.data(), st::boxPhotoCompressedSkip },
 		{ _sendImagesAsPhotos.data(), st::boxPhotoCompressedSkip },
+		{ _deleteMetadata.data(), st::boxPhotoCompressedSkip },
 		{ _wayRemember.data(), st::boxPhotoCompressedSkip },
 	} };
 	for (const auto &pair : ranges::views::reverse(pairs)) {
@@ -2969,6 +3158,11 @@ void SendFilesBox::send(
 		const auto animated = (_limits & SendFilesAllow::Gifs)
 			|| (_limits & SendFilesAllow::Videos);
 		Storage::ApplyModifications(_list, animated);
+		if (_deleteMetadata && _deleteMetadata->checked()) {
+			for (auto &file : _list.files) {
+				StripImageMetadata(file);
+			}
+		}
 		saveSendWaySettings(_wayRemember && _wayRemember->checked());
 		options.invertCaption = _invertCaption;
 		options.price = hasPrice() ? _price.current() : 0;
