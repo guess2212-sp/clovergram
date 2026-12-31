@@ -108,6 +108,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/ui/settings/settings_filters.h"
 #include "ayu/ui/settings/settings_local_nft.h"
 #include "ayu/ui/settings/settings_other.h"
+#include "ayu/features/streamer_mode/streamer_mode.h"
 #include "hoursgram/music/music_window.h"
 #include "hoursgram/updater/clover_updater.h"
 #include "hoursgram/vault/clover_vault_ui.h"
@@ -507,6 +508,18 @@ void ShowStreamerModeBox(not_null<Window::SessionController*> controller) {
 		) | rpl::on_next([](bool enabled) {
 			AyuSettings::getInstance().setStreamerMode(enabled);
 		}, enabledToggle->lifetime());
+
+		const auto blurToggle = AddButtonWithIcon(
+			content,
+			HoursGramLabel(
+				u"Blur chats and photos"_q,
+				u"Размывать чаты и фото"_q),
+			st::settingsButtonNoIcon
+		)->toggleOn(AyuFeatures::StreamerMode::blurEnabledValue());
+		blurToggle->toggledChanges(
+		) | rpl::on_next([](bool enabled) {
+			AyuFeatures::StreamerMode::setBlurEnabled(enabled);
+		}, blurToggle->lifetime());
 
 		const auto drawerToggle = AddButtonWithIcon(
 			content,
