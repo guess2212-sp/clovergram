@@ -27,10 +27,8 @@ License: GPL-3.0-or-later
 #include <QtNetwork/QNetworkAccessManager>
 #include <QtNetwork/QNetworkReply>
 #include <QtNetwork/QNetworkRequest>
-#include <QtWidgets/QCheckBox>
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLabel>
-#include <QtWidgets/QLineEdit>
 #include <QtWidgets/QProgressBar>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QStyle>
@@ -307,7 +305,6 @@ public:
 protected:
 	void prepare() override {
 		setNoContentMargin(true);
-		const auto cfg = LoadConfig();
 
 		auto *panel = new QWidget(this);
 		panel->setObjectName(QString::fromLatin1("updPanel"));
@@ -365,36 +362,10 @@ protected:
 		_progress->hide();
 		layout->addWidget(_progress);
 
-		auto *settingsWrap = new QWidget(panel);
-		auto *settingsLayout = new QVBoxLayout(settingsWrap);
-		settingsLayout->setContentsMargins(0, 2, 0, 0);
-		settingsLayout->setSpacing(8);
-
-		_tokenEdit = new QLineEdit(settingsWrap);
-		_tokenEdit->setEchoMode(QLineEdit::Password);
-		_tokenEdit->setText(cfg.token);
-		_tokenEdit->hide();
-
-		auto *optsRow = new QHBoxLayout();
-		optsRow->setSpacing(14);
-		_autoCheckBox = new QCheckBox(u"Auto-check"_q, settingsWrap);
-		_autoCheckBox->setChecked(cfg.autoCheck);
-		_autoInstallBox = new QCheckBox(u"Auto-install"_q, settingsWrap);
-		_autoInstallBox->setChecked(cfg.autoInstall);
-		optsRow->addWidget(_autoCheckBox);
-		optsRow->addWidget(_autoInstallBox);
-		optsRow->addStretch();
-		settingsLayout->addLayout(optsRow);
-
-		if (_compactPrompt) {
-			settingsWrap->hide();
-		}
-		layout->addWidget(settingsWrap);
-
 		auto *btnRow = new QHBoxLayout();
 		btnRow->setSpacing(8);
 		_checkBtn = new QPushButton(u"Check"_q, panel);
-		_installBtn = new QPushButton(u"Update"_q, panel);
+		_installBtn = new QPushButton(u"Install"_q, panel);
 		_installBtn->hide();
 		auto *releasesBtn = new QPushButton(u"GitHub"_q, panel);
 		if (_compactPrompt) {
@@ -414,30 +385,16 @@ protected:
 
 		_syncHeight = [this, panel, layout] {
 			layout->activate();
-			setDimensions(420, std::max(135, layout->sizeHint().height()), true);
+			setDimensions(420, std::max(125, layout->sizeHint().height()), true);
 			panel->setGeometry(rect());
 		};
 
-		const auto persistCfg = [this] {
-			return SaveConfig({
-				.token = _tokenEdit->text().trimmed(),
-				.autoCheck = _autoCheckBox->isChecked(),
-				.autoInstall = _autoInstallBox->isChecked(),
-			});
-		};
 		connect(releasesBtn, &QPushButton::clicked, this, [] {
 			QDesktopServices::openUrl(
 				QUrl(u"https://github.com/%1/releases"_q.arg(
 					QString::fromLatin1(kRepo))));
 		});
-		connect(_autoCheckBox, &QCheckBox::toggled, this, [persistCfg] {
-			persistCfg();
-		});
-		connect(_autoInstallBox, &QCheckBox::toggled, this, [persistCfg] {
-			persistCfg();
-		});
-		connect(_checkBtn, &QPushButton::clicked, this, [this, persistCfg] {
-			persistCfg();
+		connect(_checkBtn, &QPushButton::clicked, this, [this] {
 			checkLatest();
 		});
 		connect(_installBtn, &QPushButton::clicked, this, [this] {
@@ -523,9 +480,9 @@ private:
 		_checkBtn->setEnabled(false);
 		_progress->hide();
 		showHashLine(QString());
-		setStatus(u"Hashing local binary & checking GitHub..."_q, false);
+		setStatus(u"Checking GitHub..."_q, false);
 
-		const auto token = _tokenEdit->text().trimmed();
+		const auto token = LoadConfig().token;
 		const auto exePath = QCoreApplication::applicationFilePath();
 		QPointer<UpdaterBox> self(this);
 		ComputeFileSha256Async(exePath, [self, token](QString localHash) {
@@ -669,7 +626,7 @@ private:
 			return;
 		}
 
-		const auto token = _tokenEdit->text().trimmed();
+		const auto token = LoadConfig().token;
 		auto *reply = _net->get(MakeGithubRequest(_release.zipUrl, token, _release.zipOctet));
 		_reply = reply;
 		connect(reply, &QNetworkReply::readyRead, this, [reply, file] {
@@ -797,9 +754,6 @@ private:
 	}
 
 	QWidget *_panel = nullptr;
-	QLineEdit *_tokenEdit = nullptr;
-	QCheckBox *_autoCheckBox = nullptr;
-	QCheckBox *_autoInstallBox = nullptr;
 	QLabel *_status = nullptr;
 	QLabel *_hashLabel = nullptr;
 	QProgressBar *_progress = nullptr;
