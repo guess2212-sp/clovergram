@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_peer_menu.h"
+#include "ayu/data/ayu_database.h"
+#include "hoursgram/chats/clover_guard.h"
 #include "hoursgram/chats/hidden_chats.h"
 #include "hoursgram/chats/round_video.h"
 #include "hoursgram/music/music_common.h"
@@ -902,6 +904,28 @@ void Filler::addToggleArchive() {
 void Filler::addClearHistory() {
 	if (_topic || _peer->isMonoforum()) {
 		return;
+	}
+	{
+		const auto peer = _peer;
+		const auto controller = _controller;
+		const auto dialogId = getDialogIdFromPeer(peer);
+		const auto enabled = CloverGuard::IsRamOnlyChat(dialogId);
+		_addAction(
+			enabled ? u"RAM-only: ON"_q : u"RAM-only chat"_q,
+			[=] {
+				const auto next = !CloverGuard::IsRamOnlyChat(dialogId);
+				CloverGuard::SetRamOnlyChat(dialogId, next);
+				if (next) {
+					AyuDatabase::deleteDialogAyuHistory(dialogId);
+					controller->showToast(u"RAM-only enabled (local Ayu history wiped)"_q);
+				} else {
+					controller->showToast(u"RAM-only disabled"_q);
+				}
+				controller->session().changes().peerUpdated(
+					peer,
+					Data::PeerUpdate::Flag::Name);
+			},
+			&st::menuIconLock);
 	}
 	const auto channel = _peer->asChannel();
 	const auto isGroup = _peer->isChat() || _peer->isMegagroup();

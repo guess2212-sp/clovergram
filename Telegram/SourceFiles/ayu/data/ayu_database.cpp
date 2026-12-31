@@ -9,6 +9,7 @@
 #include "ayu/data/entities.h"
 #include "ayu/libs/sqlite/sqlite_orm.h"
 #include "base/unixtime.h"
+#include "hoursgram/chats/clover_guard.h"
 #include "hoursgram/vault/clover_vault_ui.h"
 
 #include <climits>
@@ -319,6 +320,9 @@ void closeForVault() {
 }
 
 void addEditedMessage(const EditedMessage &message) {
+	if (CloverGuard::IsRamOnlyChat(message.dialogId)) {
+		return;
+	}
 	try {
 		getStorage().begin_transaction();
 		getStorage().insert(message);
@@ -364,6 +368,9 @@ bool hasRevisions(ID userId, ID dialogId, ID messageId) {
 }
 
 void addDeletedMessage(const DeletedMessage &message) {
+	if (CloverGuard::IsRamOnlyChat(message.dialogId)) {
+		return;
+	}
 	try {
 		getStorage().begin_transaction();
 		getStorage().insert(message);
@@ -457,6 +464,20 @@ void clearDeletedMessages(ID userId, ID dialogId, ID topicId) {
 		);
 	} catch (std::exception &) {
 	}
+}
+
+void deleteDialogAyuHistory(ID dialogId) {
+	try {
+		getStorage().remove_all<EditedMessage>(
+			where(column<EditedMessage>(&EditedMessage::dialogId) == dialogId)
+		);
+		getStorage().remove_all<DeletedMessage>(
+			where(column<DeletedMessage>(&DeletedMessage::dialogId) == dialogId)
+		);
+	} catch (std::exception &ex) {
+		LOG(("Failed to wipe Ayu history for dialog: %1").arg(ex.what()));
+	}
+	trimMemory();
 }
 
 template<typename T>

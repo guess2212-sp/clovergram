@@ -77,7 +77,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // HorusGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/utils/telegram_helpers.h"
 #include "boxes/peers/edit_participants_box.h"
+#include "hoursgram/chats/clover_guard.h"
 #include "data/data_chat_filters.h"
 #include "history/admin_log/history_admin_log_section.h"
 #include "styles/style_ayu_styles.h"
@@ -721,6 +723,33 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			nameleft += skip + st::dialogsChatTypeSkip;
 			namewidth -= skip + st::dialogsChatTypeSkip;
 		}
+		const auto dialogId = getDialogIdFromPeer(namePeer);
+		const auto isRamOnly = CloverGuard::IsRamOnlyChat(dialogId);
+		const auto spoofText = CloverGuard::AnalyzeIdentitySpoof(
+			namePeer->name(),
+			namePeer->username());
+		const auto spoofTag = spoofText.isEmpty()
+			? QString()
+			: (spoofText.contains(u"RLO"_q) ? u"RLO"_q : u"MIX"_q);
+		auto tagFont = st::dialogsTextFont->f;
+		if (isRamOnly || !spoofTag.isEmpty()) {
+			const auto px = tagFont.pixelSize();
+			tagFont.setPixelSize(std::max(9, (px > 0 ? px : 12) - 2));
+			tagFont.setBold(true);
+		}
+		const auto tagFm = QFontMetrics(tagFont);
+		constexpr auto kTagPadX = 4;
+		constexpr auto kTagGap = 4;
+		const auto ramWidth = isRamOnly
+			? (tagFm.horizontalAdvance(u"RAM"_q) + kTagPadX * 2)
+			: 0;
+		const auto spoofWidth = !spoofTag.isEmpty()
+			? (tagFm.horizontalAdvance(spoofTag) + kTagPadX * 2)
+			: 0;
+		const auto tagsTotalWidth = (ramWidth ? (kTagGap + ramWidth) : 0)
+			+ (spoofWidth ? (kTagGap + spoofWidth) : 0);
+		namewidth = std::max(0, namewidth - tagsTotalWidth);
+
 		const auto badgeWidth = _titleBadge.drawGetWidth(p, {
 			.peer = namePeer,
 			.rectForName = QRect(
@@ -743,7 +772,7 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			.paused = _controller->isGifPausedAtLeastFor(
 				Window::GifPauseReason::Any),
 		});
-		namewidth -= badgeWidth;
+		namewidth = std::max(0, namewidth - badgeWidth);
 
 		p.setPen(st::dialogsNameFg);
 		_title.draw(p, {
@@ -751,6 +780,47 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			.availableWidth = namewidth,
 			.elisionLines = 1,
 		});
+
+		if (tagsTotalWidth > 0) {
+			const auto titleDrawnWidth = std::min(_title.maxWidth(), namewidth);
+			auto tagX = nameleft + titleDrawnWidth + badgeWidth + kTagGap;
+			const auto tagH = tagFm.height() + 2;
+			const auto tagY = nametop + (st::msgNameStyle.font->height - tagH) / 2;
+			p.save();
+			p.setFont(tagFont);
+			p.setRenderHint(QPainter::Antialiasing, true);
+			auto drawPill = [&](
+					const QString &label,
+					int w,
+					const QColor &fill,
+					const QColor &border,
+					const QColor &fg) {
+				const auto r = QRect(tagX, tagY, w, tagH);
+				p.setBrush(fill);
+				p.setPen(QPen(border, 1));
+				p.drawRoundedRect(r, 3, 3);
+				p.setPen(fg);
+				p.drawText(r, Qt::AlignCenter, label);
+				tagX += w + kTagGap;
+			};
+			if (isRamOnly) {
+				drawPill(
+					u"RAM"_q,
+					ramWidth,
+					QColor(44, 44, 46),
+					QColor(84, 84, 88),
+					QColor(190, 190, 194));
+			}
+			if (!spoofTag.isEmpty()) {
+				drawPill(
+					spoofTag,
+					spoofWidth,
+					QColor(56, 36, 12),
+					QColor(168, 108, 22),
+					QColor(255, 179, 64));
+			}
+			p.restore();
+		}
 
 		p.setFont(st::dialogsTextFont);
 		if (!paintConnectingState(p, statusleft, statustop, width())

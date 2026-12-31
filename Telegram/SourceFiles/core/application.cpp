@@ -117,6 +117,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QStandardPaths>
 #include <QtCore/QMimeDatabase>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QPixmapCache>
 #include <QtGui/QScreen>
 
 #include <ksandbox.h>
@@ -130,6 +131,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #ifdef Q_OS_WIN
 #include <malloc.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #endif // Q_OS_WIN
 
 #include <QtGui/QFont>
@@ -364,6 +372,7 @@ Application::~Application() {
 }
 
 void Application::run() {
+	QPixmapCache::setCacheLimit(4096);
 	// Depends on OpenSSL on macOS, so on ThirdParty::start().
 	// Depends on notifications settings.
 	_notifications = std::make_unique<Window::Notifications::System>();
@@ -1222,8 +1231,10 @@ void Application::handleAppDeactivated() {
 			HoursGram::Customization::ReleaseIntroResources();
 		}
 		AyuDatabase::trimMemory();
+		QPixmapCache::clear();
 #ifdef Q_OS_WIN
 		_heapmin();
+		SetProcessWorkingSetSize(GetCurrentProcess(), SIZE_T(-1), SIZE_T(-1));
 #endif // Q_OS_WIN
 	}
 }
