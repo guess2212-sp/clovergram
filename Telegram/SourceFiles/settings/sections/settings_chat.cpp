@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/ui/dialogs_quick_action_context.h"
 #include "dialogs/dialogs_quick_action.h"
 #include "history/view/history_view_quick_action.h"
+#include "hoursgram/chats/clover_layout.h"
 #include "info/info_memento.h"
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
@@ -862,6 +863,49 @@ void BuildChatBackgroundSection(SectionBuilder &builder) {
 	});
 }
 
+void BuildChatFormSection(SectionBuilder &builder) {
+	builder.add([](const WidgetContext &ctx) {
+		const auto container = ctx.container.get();
+		Ui::AddDivider(container);
+		Ui::AddSkip(container);
+		Ui::AddSubsectionTitle(container, rpl::single(u"Chat form"_q));
+
+		using Form = CloverLayout::ChatForm;
+		const auto group = std::make_shared<Ui::RadioenumGroup<Form>>(
+			CloverLayout::ChatFormValue());
+		group->setChangedCallback([](Form value) {
+			CloverLayout::SetChatForm(value);
+		});
+		const auto addRadio = [&](Form value, const QString &label) {
+			container->add(
+				object_ptr<Ui::Radioenum<Form>>(
+					container,
+					group,
+					value,
+					label,
+					st::settingsSendType),
+				st::settingsSendTypePadding);
+		};
+		addRadio(Form::Left, u"Left"_q);
+		addRadio(Form::Right, u"Right"_q);
+		Ui::AddSkip(container);
+		return SectionBuilder::WidgetToAdd{};
+	}, [] {
+		return SearchEntry{
+			.id = u"chat/chat-form"_q,
+			.title = u"Chat form"_q,
+			.keywords = {
+				u"chat"_q,
+				u"form"_q,
+				u"left"_q,
+				u"right"_q,
+				u"side"_q,
+				u"layout"_q,
+			},
+		};
+	});
+}
+
 void BuildChatListQuickActionSection(SectionBuilder &builder) {
 	const auto controller = builder.controller();
 
@@ -1237,6 +1281,7 @@ void BuildChatSectionContent(SectionBuilder &builder) {
 	BuildThemeSettingsSection(builder);
 	BuildCloudThemesSection(builder);
 	BuildChatBackgroundSection(builder);
+	BuildChatFormSection(builder);
 	BuildChatListQuickActionSection(builder);
 	BuildStickersEmojiSection(builder);
 	BuildMessagesSection(builder);

@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwidget.h"
 
 #include "ayu/ayu_settings.h"
+#include "hoursgram/chats/clover_layout.h"
 #include "hoursgram/customization/graphite_frame.h"
 #include "hoursgram/music/music_window.h"
 
@@ -368,7 +369,8 @@ MainWidget::MainWidget(
 		) | filter(true) | rpl::to_empty,
 		_controller->columns().dialogsNoChatWidthRatioChanges(
 		) | filter(false) | rpl::to_empty,
-		_controller->columns().thirdColumnWidthChanges() | rpl::to_empty
+		_controller->columns().thirdColumnWidthChanges() | rpl::to_empty,
+		CloverLayout::Changes() | rpl::to_empty
 	) | rpl::on_next([=] {
 		updateControlsGeometry();
 	}, lifetime());
@@ -2043,7 +2045,7 @@ void MainWidget::showNewSection(
 	auto saveInStack = (params.way == SectionShow::Way::Forward);
 	const auto thirdSectionTop = getThirdSectionTop();
 	const auto newThirdGeometry = QRect(
-		width() - _thirdColumnWidth,
+		CloverLayout::IsChatListRight() ? 0 : (width() - _thirdColumnWidth),
 		thirdSectionTop,
 		_thirdColumnWidth,
 		height() - thirdSectionTop);
@@ -2788,11 +2790,23 @@ void MainWidget::updateControlsGeometry() {
 			_contentScrollAddToY);
 		if (_hider) _hider->setGeometry(0, 0, dialogsWidth, height());
 	} else {
+		const auto chatListRight = CloverLayout::IsChatListRight();
 		auto thirdSectionWidth = _thirdSection ? _thirdColumnWidth : 0;
+		if (_dialogs) {
+			accumulate_min(
+				dialogsWidth,
+				width() - st::columnMinimalWidthMain);
+		}
+		const auto mainSectionWidth = width()
+			- dialogsWidth
+			- thirdSectionWidth;
+		const auto dialogsX = chatListRight ? (width() - dialogsWidth) : 0;
+		const auto thirdX = chatListRight ? 0 : (width() - thirdSectionWidth);
+		const auto mainX = chatListRight ? thirdSectionWidth : dialogsWidth;
 		if (_thirdSection) {
 			auto thirdSectionTop = getThirdSectionTop();
 			_thirdSection->setGeometry(
-				width() - thirdSectionWidth,
+				thirdX,
 				thirdSectionTop,
 				thirdSectionWidth,
 				height() - thirdSectionTop);
@@ -2800,51 +2814,47 @@ void MainWidget::updateControlsGeometry() {
 		const auto shadowTop = _controller->window().verticalShadowTop();
 		const auto shadowHeight = height() - shadowTop;
 		if (_dialogs) {
-			accumulate_min(
-				dialogsWidth,
-				width() - st::columnMinimalWidthMain);
-			_dialogs->setGeometryToLeft(0, 0, dialogsWidth, height());
+			_dialogs->setGeometryToLeft(dialogsX, 0, dialogsWidth, height());
 		}
 		if (_sideShadow) {
 			_sideShadow->setGeometryToLeft(
-				dialogsWidth,
+				chatListRight ? (dialogsX - st::lineWidth) : dialogsWidth,
 				shadowTop,
 				st::lineWidth,
 				shadowHeight);
 		}
 		if (_thirdShadow) {
 			_thirdShadow->setGeometryToLeft(
-				width() - thirdSectionWidth - st::lineWidth,
+				chatListRight
+					? thirdSectionWidth
+					: (width() - thirdSectionWidth - st::lineWidth),
 				shadowTop,
 				st::lineWidth,
 				shadowHeight);
 		}
-		const auto mainSectionWidth = width()
-			- dialogsWidth
-			- thirdSectionWidth;
 		if (_callTopBar) {
 			_callTopBar->resizeToWidth(mainSectionWidth);
-			_callTopBar->moveToLeft(dialogsWidth, 0);
+			_callTopBar->moveToLeft(mainX, 0);
 		}
 		if (_exportTopBar) {
 			_exportTopBar->resizeToWidth(mainSectionWidth);
-			_exportTopBar->moveToLeft(dialogsWidth, _callTopBarHeight);
+			_exportTopBar->moveToLeft(mainX, _callTopBarHeight);
 		}
 		if (_player) {
 			_player->resizeToWidth(mainSectionWidth);
 			_player->moveToLeft(
-				dialogsWidth,
+				mainX,
 				_callTopBarHeight + _exportTopBarHeight);
 		}
 		_history->setGeometryWithTopMoved(QRect(
-			dialogsWidth,
+			mainX,
 			mainSectionTop,
 			mainSectionWidth,
 			height() - mainSectionTop
 		), _contentScrollAddToY);
 		if (_hider) {
 			_hider->setGeometryToLeft(
-				dialogsWidth,
+				mainX,
 				0,
 				mainSectionWidth,
 				height());
@@ -2885,16 +2895,15 @@ void MainWidget::updateGraphiteFrame() {
 	if (isOneColumn()) {
 		_graphitePanels.push_back(rect());
 	} else {
-		const auto left = _history->x();
-		const auto third = _thirdSection ? _thirdSection->width() : 0;
-		if (left > 0) {
-			_graphitePanels.push_back(QRect(0, 0, left, height()));
+		if (_dialogs && _dialogs->width() > 0) {
+			_graphitePanels.push_back(
+				QRect(_dialogs->x(), 0, _dialogs->width(), height()));
 		}
 		_graphitePanels.push_back(
-			QRect(left, 0, width() - left - third, height()));
-		if (third > 0) {
+			QRect(_history->x(), 0, _history->width(), height()));
+		if (_thirdSection && _thirdSection->width() > 0) {
 			_graphitePanels.push_back(
-				QRect(width() - third, 0, third, height()));
+				QRect(_thirdSection->x(), 0, _thirdSection->width(), height()));
 		}
 	}
 	_graphiteFrame->refresh();
@@ -2910,10 +2919,14 @@ void MainWidget::destroyThirdSection() {
 }
 
 void MainWidget::refreshResizeAreas() {
+	const auto chatListRight = CloverLayout::IsChatListRight();
 	if (!isOneColumn() && _dialogs) {
 		ensureFirstColumnResizeAreaCreated();
+		const auto firstX = chatListRight
+			? std::max(0, _dialogs->x() - st::historyResizeWidth)
+			: _history->x();
 		_firstColumnResizeArea->setGeometryToLeft(
-			_history->x(),
+			firstX,
 			0,
 			st::historyResizeWidth,
 			height());
@@ -2923,8 +2936,11 @@ void MainWidget::refreshResizeAreas() {
 
 	if (isThreeColumn() && _thirdSection) {
 		ensureThirdColumnResizeAreaCreated();
+		const auto thirdX = chatListRight
+			? std::max(0, _thirdSection->x() + _thirdSection->width() - st::historyResizeWidth)
+			: _thirdSection->x();
 		_thirdColumnResizeArea->setGeometryToLeft(
-			_thirdSection->x(),
+			thirdX,
 			0,
 			st::historyResizeWidth,
 			height());
@@ -2954,7 +2970,11 @@ void MainWidget::ensureFirstColumnResizeAreaCreated() {
 		return;
 	}
 	auto moveLeftCallback = [=](int globalLeft) {
-		const auto newWidth = globalLeft - mapToGlobal(QPoint(0, 0)).x();
+		const auto newWidth = CloverLayout::IsChatListRight()
+			? (mapToGlobal(QPoint(width(), 0)).x()
+				- globalLeft
+				- st::historyResizeWidth)
+			: (globalLeft - mapToGlobal(QPoint(0, 0)).x());
 		const auto newRatio = (newWidth < st::columnMinimalWidthLeft / 2)
 			? 0.
 			: float64(newWidth) / width();
@@ -2984,7 +3004,11 @@ void MainWidget::ensureThirdColumnResizeAreaCreated() {
 		return;
 	}
 	auto moveLeftCallback = [=](int globalLeft) {
-		auto newWidth = mapToGlobal(QPoint(width(), 0)).x() - globalLeft;
+		auto newWidth = CloverLayout::IsChatListRight()
+			? (globalLeft
+				- mapToGlobal(QPoint(0, 0)).x()
+				+ st::historyResizeWidth)
+			: (mapToGlobal(QPoint(width(), 0)).x() - globalLeft);
 		_controller->columns().setThirdColumnWidth(newWidth);
 	};
 	auto moveFinishedCallback = [=] {
