@@ -8,7 +8,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_list_widget.h"
 
 #include "api/api_views.h"
-#include "ayu/features/streamer_mode/streamer_mode.h"
 #include "api/api_who_reacted.h"
 #include "apiwrap.h"
 #include "base/qt/qt_common_adapters.h"
@@ -3492,8 +3491,7 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 		_userpicsCache.clear();
 	});
 
-	AyuFeatures::StreamerMode::ScopedBlurPainter blurScope(this, e->rect(), 16);
-	auto &p = blurScope.painter();
+	Painter p(this);
 
 	_pathGradient->startFrame(
 		0,

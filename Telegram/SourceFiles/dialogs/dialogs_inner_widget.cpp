@@ -8,7 +8,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/dialogs_inner_widget.h"
 
 #include "api/api_chat_filters.h"
-#include "ayu/features/streamer_mode/streamer_mode.h"
 #include "apiwrap.h"
 #include "base/platform/base_platform_info.h"
 #include "base/qt/qt_common_adapters.h"
@@ -1120,13 +1119,11 @@ void InnerWidget::showSavedSublists() {
 }
 
 void InnerWidget::paintEvent(QPaintEvent *e) {
-	AyuFeatures::StreamerMode::ScopedBlurPainter blurScope(this, e->rect(), 14);
-	auto &p = blurScope.painter();
+	Painter p(this);
 
 	p.setInactive(
 		_controller->isGifPausedAtLeastFor(Window::GifPauseReason::Any));
 	if (!_savedSublists && _controller->contentOverlapped(this, e)) {
-		blurScope.cancel();
 		return;
 	}
 	const auto activeEntry = _controller->activeChatEntryCurrent();

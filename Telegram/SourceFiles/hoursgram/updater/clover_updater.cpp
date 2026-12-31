@@ -5,12 +5,14 @@ License: GPL-3.0-or-later
 #include "hoursgram/updater/clover_updater.h"
 
 #include "core/application.h"
+#include "hoursgram/proxy/ws_proxy.h"
 #include "ui/layers/box_content.h"
 #include "ui/layers/show.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QCryptographicHash>
 #include <QtCore/QDir>
+#include <QtCore/QDirIterator>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
@@ -155,6 +157,99 @@ void ComputeFileSha256Async(
 				Qt::QueuedConnection);
 		}
 	}).detach();
+}
+
+[[nodiscard]] bool ReplaceFileAtomic(
+		const QString &src,
+		const QString &dst,
+		QString *backupOut = nullptr) {
+	if (!QFile::exists(src)) {
+		return true;
+	}
+	QDir().mkpath(QFileInfo(dst).absolutePath());
+	if (QFile::exists(dst)) {
+		auto backupPath = dst + u".old"_q;
+		QFile::remove(backupPath);
+		if (QFile::exists(backupPath)) {
+			backupPath = dst + u".old."_q + QString::number(QCoreApplication::applicationPid());
+		}
+		if (!QFile::rename(dst, backupPath)) {
+			return false;
+		}
+		if (backupOut) {
+			*backupOut = backupPath;
+		}
+	}
+	if (!QFile::rename(src, dst)) {
+		if (backupOut && !backupOut->isEmpty()) {
+			QFile::rename(*backupOut, dst);
+		}
+		return false;
+	}
+	return true;
+}
+
+void CleanupLegacyUpdateFiles() {
+	const auto appDir = QCoreApplication::applicationDirPath();
+	QFile::remove(appDir + u"/_apply_update.cmd"_q);
+	QFile::remove(appDir + u"/_clover_update.zip"_q);
+	QDir(appDir + u"/_update_staging"_q).removeRecursively();
+
+	// Only sweep *.old / *.old.* in appDir and appDir/modules — never tdata\.
+	auto cleanDir = [](const QString &dirPath) {
+		QDir dir(dirPath);
+		if (!dir.exists()) {
+			return;
+		}
+		QDirIterator it(
+			dirPath,
+			{ u"*.old"_q, u"*.old.*"_q },
+			QDir::Files,
+			QDirIterator::Subdirectories);
+		while (it.hasNext()) {
+			QFile::remove(it.next());
+		}
+	};
+	for (const auto &info : QDir(appDir).entryInfoList(QDir::Files)) {
+		const auto name = info.fileName();
+		if (name.endsWith(u".old"_q, Qt::CaseInsensitive)
+			|| name.contains(u".old."_q, Qt::CaseInsensitive)) {
+			QFile::remove(info.absoluteFilePath());
+		}
+	}
+	cleanDir(appDir + u"/modules"_q);
+}
+
+[[nodiscard]] bool SwapStagedRelease(const QString &appDir, const QString &stageDir) {
+	HoursGram::Proxy::StopWsProxy();
+
+	const auto stagedExe = stageDir + u"/CloverGram.exe"_q;
+	const auto liveExe = appDir + u"/CloverGram.exe"_q;
+	QString exeBackup;
+	if (!ReplaceFileAtomic(stagedExe, liveExe, &exeBackup)) {
+		return false;
+	}
+
+	const auto stagedProxy = stageDir + u"/TgWsProxy_windows.exe"_q;
+	if (QFile::exists(stagedProxy)) {
+		ReplaceFileAtomic(stagedProxy, appDir + u"/TgWsProxy_windows.exe"_q);
+	}
+
+	const auto stagedModules = stageDir + u"/modules"_q;
+	if (QDir(stagedModules).exists()) {
+		const auto baseLen = stagedModules.size();
+		QDirIterator it(
+			stagedModules,
+			QDir::Files,
+			QDirIterator::Subdirectories);
+		while (it.hasNext()) {
+			const auto srcFile = it.next();
+			const auto rel = srcFile.mid(baseLen);
+			ReplaceFileAtomic(srcFile, appDir + u"/modules"_q + rel);
+		}
+	}
+	QDir(stageDir).removeRecursively();
+	return true;
 }
 
 [[nodiscard]] QNetworkRequest MakeGithubRequest(
@@ -738,44 +833,17 @@ private:
 					}
 				}
 
-				// Reject cmd.exe metacharacters in install path before running script.
-				const auto badChars = QStringLiteral("&%^!\"|<>");
-				for (const auto ch : badChars) {
-					if (appDir.contains(ch)) {
-						QDir(stageDir).removeRecursively();
-						self->_installBtn->setEnabled(true);
-						self->_checkBtn->setEnabled(true);
-						self->setStatus(u"Unsupported characters in install path."_q, true);
-						return;
-					}
-				}
-
-				// Swap only binaries & modules — never touch tdata\ or *.ckey.
-				const auto pid = QCoreApplication::applicationPid();
-				const auto scriptPath = appDir + u"/_apply_update.cmd"_q;
-				QFile script(scriptPath);
-				if (!script.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+				// Swap binaries & modules in-process (Windows allows renaming running exes/DLLs).
+				// Zero cmd.exe, zero _apply_update.cmd, zero TOCTOU window, never touches tdata\ or *.ckey.
+				if (!SwapStagedRelease(appDir, stageDir)) {
 					QDir(stageDir).removeRecursively();
 					self->_installBtn->setEnabled(true);
 					self->_checkBtn->setEnabled(true);
-					self->setStatus(u"Cannot write update script."_q, true);
+					self->setStatus(u"Failed to replace CloverGram.exe."_q, true);
 					return;
 				}
-				const auto cmdBody = u"@echo off\r\n"
-					"setlocal\r\n"
-					"set \"DIR=%~dp0\"\r\n"
-					":wait\r\n"
-					"tasklist /FI \"PID eq %1\" 2>NUL | find \"%1\" >NUL && (timeout /t 1 /nobreak >NUL & goto wait)\r\n"
-					"if exist \"%DIR%_update_staging\\CloverGram.exe\" copy /Y \"%DIR%_update_staging\\CloverGram.exe\" \"%DIR%CloverGram.exe\" >NUL\r\n"
-					"if exist \"%DIR%_update_staging\\TgWsProxy_windows.exe\" copy /Y \"%DIR%_update_staging\\TgWsProxy_windows.exe\" \"%DIR%TgWsProxy_windows.exe\" >NUL\r\n"
-					"if exist \"%DIR%_update_staging\\modules\" xcopy /E /I /Y \"%DIR%_update_staging\\modules\" \"%DIR%modules\" >NUL\r\n"
-					"rmdir /S /Q \"%DIR%_update_staging\" >NUL 2>&1\r\n"
-					"start \"\" \"%DIR%CloverGram.exe\"\r\n"
-					"del \"%~f0\" >NUL 2>&1\r\n"_q.arg(pid);
-				script.write(cmdBody.toUtf8());
-				script.close();
-
-				QProcess::startDetached(u"cmd.exe"_q, { u"/C"_q, scriptPath });
+				const auto liveExe = appDir + u"/CloverGram.exe"_q;
+				QProcess::startDetached(liveExe, {});
 				self->closeBox();
 				Core::Quit();
 			});
@@ -872,6 +940,7 @@ void ShowUpdaterDialog(std::shared_ptr<Ui::Show> show) {
 }
 
 void StartAutoCheck(std::shared_ptr<Ui::Show> show) {
+	CleanupLegacyUpdateFiles();
 	if (!show || !show->valid()) {
 		return;
 	}
