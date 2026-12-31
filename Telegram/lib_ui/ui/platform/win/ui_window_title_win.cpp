@@ -18,8 +18,13 @@
 #include "styles/palette.h"
 
 #include <QtGui/QPainter>
+#include <QtGui/QPainterPath>
+#include <QtGui/QTransform>
 #include <QtGui/QtEvents>
 #include <QtGui/QWindow>
+
+#include <algorithm>
+#include <cmath>
 
 #include <windows.h>
 #include <shellscalingapi.h>
@@ -40,6 +45,74 @@ HRESULT(__stdcall *GetScaleFactorForMonitor)(
 #undef LOAD_SYMBOL
 	}();
 	return Result;
+}
+
+[[nodiscard]] QPainterPath BuildShamrockPath() {
+	QPainterPath leaf;
+	leaf.moveTo(0.0, 0.0);
+	leaf.cubicTo(-0.52, -0.18, -0.52, -0.92, -0.16, -0.92);
+	leaf.cubicTo(-0.04, -0.92, 0.0, -0.78, 0.0, -0.66);
+	leaf.cubicTo(0.0, -0.78, 0.04, -0.92, 0.16, -0.92);
+	leaf.cubicTo(0.52, -0.92, 0.52, -0.18, 0.0, 0.0);
+	leaf.closeSubpath();
+
+	QPainterPath full;
+	full.setFillRule(Qt::WindingFill);
+	for (const auto deg : { 0.0, -104.0, 104.0 }) {
+		QTransform rot;
+		rot.rotate(deg);
+		full.addPath(rot.map(leaf));
+	}
+	// Curved tapered stem with the same clockwise winding as the leaves.
+	QPainterPath stem;
+	stem.moveTo(-0.06, 0.0);
+	stem.lineTo(0.06, 0.0);
+	stem.cubicTo(0.10, 0.42, -0.02, 0.72, -0.15, 0.96);
+	stem.lineTo(-0.27, 0.91);
+	stem.cubicTo(-0.14, 0.68, -0.02, 0.40, -0.06, 0.0);
+	stem.closeSubpath();
+	full.addPath(stem);
+	return full;
+}
+
+void PaintTitleClovers(
+		QPainter &p,
+		const QRect &clip,
+		int barTop,
+		int barHeight,
+		int rightLimit,
+		bool active) {
+	if (barHeight <= 8 || rightLimit <= 16) {
+		return;
+	}
+	static const auto kUnitPath = BuildShamrockPath();
+	const auto s = std::clamp(barHeight * 0.27, 4.5, 7.0);
+	const auto step = std::max(20, int(std::lround(s * 4.2)));
+	const auto startX = 16;
+	const auto cy = barTop + barHeight * 0.5;
+	const auto color = active
+		? QColor(96, 196, 110, 56)
+		: QColor(96, 196, 110, 26);
+
+	p.save();
+	p.setClipRect(clip);
+	p.setRenderHint(QPainter::Antialiasing, true);
+	p.setPen(Qt::NoPen);
+	p.setBrush(color);
+
+	const auto minX = clip.left() - step;
+	const auto maxX = std::min(rightLimit, clip.right() + step);
+	for (auto x = startX; x <= maxX; x += step) {
+		if (x < minX) {
+			continue;
+		}
+		p.save();
+		p.translate(x, cy);
+		p.scale(s, s);
+		p.drawPath(kUnitPath);
+		p.restore();
+	}
+	p.restore();
 }
 
 } // namespace
@@ -137,9 +210,23 @@ void TitleWidget::setResizeEnabled(bool enabled) {
 
 void TitleWidget::paintEvent(QPaintEvent *e) {
 	const auto active = window()->isActiveWindow();
-	QPainter(this).fillRect(
+	QPainter p(this);
+	p.fillRect(
 		e->rect(),
 		active ? _controls.st()->bgActive : _controls.st()->bg);
+
+	const auto controlsWidth = _controls.st()->minimize.width
+		+ _controls.st()->maximize.width
+		+ _controls.st()->close.width;
+	const auto barTop = additionalPadding();
+	const auto barHeight = std::max(0, height() - barTop);
+	PaintTitleClovers(
+		p,
+		e->rect(),
+		barTop,
+		barHeight,
+		width() - controlsWidth - 10,
+		active);
 }
 
 void TitleWidget::resizeEvent(QResizeEvent *e) {
