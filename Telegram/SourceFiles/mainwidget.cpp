@@ -375,6 +375,19 @@ MainWidget::MainWidget(
 		updateControlsGeometry();
 	}, lifetime());
 
+	const auto applyWindowOpacity = [=](int percent) {
+		const auto alpha = std::clamp(
+			percent,
+			CloverLayout::kMinWindowOpacity,
+			CloverLayout::kMaxWindowOpacity) / 100.0;
+		if (const auto w = _controller->widget()) {
+			w->setWindowOpacity(alpha);
+		}
+	};
+	applyWindowOpacity(CloverLayout::WindowOpacity());
+	CloverLayout::OpacityChanges(
+	) | rpl::on_next(applyWindowOpacity, lifetime());
+
 	session().changes().historyUpdates(
 		Data::HistoryUpdate::Flag::MessageSent
 	) | rpl::on_next([=](const Data::HistoryUpdate &update) {

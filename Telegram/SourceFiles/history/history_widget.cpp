@@ -7,6 +7,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_widget.h"
 
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QTimer>
+#include <QtGui/QPainterPath>
+#include <QtGui/QTransform>
+#include <cmath>
+
 #include "api/api_bot.h"
 #include "api/api_chat_participants.h"
 #include "api/api_compose_with_ai.h"
@@ -12170,33 +12176,87 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 			}
 		}
 	} else {
-		const auto w = 0
-			+ st::msgServiceFont->width(tr::lng_willbe_history(tr::now))
-			+ st::msgPadding.left()
-			+ st::msgPadding.right();
-		const auto h = st::msgServiceFont->height
-			+ st::msgServicePadding.top()
-			+ st::msgServicePadding.bottom();
-		const auto tr = QRect(
-			(width() - w) / 2,
-			st::msgServiceMargin.top() + (height()
-				- fieldHeight()
-				- 2 * st::historySendPadding
-				- h
-				- st::msgServiceMargin.top()
-				- st::msgServiceMargin.bottom()) / 2,
-			w,
-			h);
-		const auto st = controller()->chatStyle();
-		HistoryView::ServiceMessagePainter::PaintBubble(p, st, tr);
+		static const auto kClover = [] {
+			QPainterPath leaf;
+			leaf.moveTo(0.0, 0.0);
+			leaf.cubicTo(-0.52, -0.18, -0.52, -0.92, -0.16, -0.92);
+			leaf.cubicTo(-0.04, -0.92, 0.0, -0.78, 0.0, -0.66);
+			leaf.cubicTo(0.0, -0.78, 0.04, -0.92, 0.16, -0.92);
+			leaf.cubicTo(0.52, -0.92, 0.52, -0.18, 0.0, 0.0);
+			leaf.closeSubpath();
 
-		p.setPen(st->msgServiceFg());
-		p.setFont(st::msgServiceFont->f);
-		p.drawTextLeft(
-			tr.left() + st::msgPadding.left(),
-			tr.top() + st::msgServicePadding.top(),
-			width(),
-			tr::lng_willbe_history(tr::now));
+			QPainterPath full;
+			full.setFillRule(Qt::WindingFill);
+			for (const auto deg : { 0.0, -104.0, 104.0 }) {
+				QTransform rot;
+				rot.rotate(deg);
+				full.addPath(rot.map(leaf));
+			}
+			QPainterPath stem;
+			stem.moveTo(-0.055, 0.0);
+			stem.lineTo(0.055, 0.0);
+			stem.cubicTo(0.095, 0.42, -0.02, 0.72, -0.14, 0.96);
+			stem.lineTo(-0.26, 0.91);
+			stem.cubicTo(-0.13, 0.68, -0.02, 0.40, -0.055, 0.0);
+			stem.closeSubpath();
+			full.addPath(stem);
+			return full.simplified();
+		}();
+		static const auto kClock = [] {
+			QElapsedTimer timer;
+			timer.start();
+			return timer;
+		}();
+
+		const auto nowMs = kClock.elapsed();
+		auto *animTimer = findChild<QTimer*>(
+			u"cloverEmptyAnim"_q,
+			Qt::FindDirectChildrenOnly);
+		if (!animTimer) {
+			animTimer = new QTimer(this);
+			animTimer->setObjectName(u"cloverEmptyAnim"_q);
+			animTimer->setInterval(33);
+			QObject::connect(animTimer, &QTimer::timeout, this, [=] {
+				const auto lastMs = animTimer->property("lastPaintMs").toLongLong();
+				if (!isVisible() || (kClock.elapsed() - lastMs) > 200) {
+					animTimer->stop();
+					return;
+				}
+				update();
+			});
+		}
+		animTimer->setProperty("lastPaintMs", qint64(nowMs));
+		if (isVisible() && !animTimer->isActive()) {
+			animTimer->start();
+		}
+
+		const auto t = nowMs / 1000.0;
+		const auto baseScale = std::clamp(
+			std::min(width(), height()) * 0.19,
+			64.0,
+			148.0);
+		const auto pulse = 0.5 + 0.5 * std::sin(t * 1.45);
+		const auto scale = baseScale * (1.0 + 0.05 * std::sin(t * 1.45));
+		const auto angle = 5.0 * std::sin(t * 0.90);
+		const auto dy = 6.0 * std::sin(t * 1.15);
+
+		const auto fillColor = QColor(82, 184, 98, int(20 + 18 * pulse));
+		const auto edgeColor = QColor(116, 214, 132, int(34 + 26 * pulse));
+
+		p.save();
+		p.setRenderHint(QPainter::Antialiasing, true);
+		p.translate(width() * 0.5, height() * 0.5 + dy);
+		p.rotate(angle);
+		p.scale(scale, scale);
+		p.setBrush(fillColor);
+		p.setPen(QPen(
+			edgeColor,
+			1.5 / scale,
+			Qt::SolidLine,
+			Qt::RoundCap,
+			Qt::RoundJoin));
+		p.drawPath(kClover);
+		p.restore();
 	}
 }
 

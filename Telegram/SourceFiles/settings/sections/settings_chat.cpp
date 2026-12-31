@@ -77,9 +77,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "styles/style_chat_helpers.h" // stickersRemove
 #include "styles/style_dialogs.h"
+#include "ui/widgets/continuous_sliders.h"
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
+#include "styles/style_settings_local_storage.h"
 #include "styles/style_window.h"
 
 #include <QAction>
@@ -888,6 +890,46 @@ void BuildChatFormSection(SectionBuilder &builder) {
 		};
 		addRadio(Form::Left, u"Left"_q);
 		addRadio(Form::Right, u"Right"_q);
+
+		const auto currentOpacity = CloverLayout::WindowOpacity();
+		const auto opacityRow = container->add(
+			object_ptr<Ui::RpWidget>(container),
+			st::localStorageLimitLabelMargin);
+		opacityRow->resize(0, st::localStorageLimitLabel.font->height);
+		const auto opacityTitle = Ui::CreateChild<Ui::LabelSimple>(
+			opacityRow,
+			st::localStorageLimitLabel,
+			u"Window opacity"_q);
+		const auto opacityValue = Ui::CreateChild<Ui::LabelSimple>(
+			opacityRow,
+			st::localStorageLimitValue,
+			u"%1%"_q.arg(currentOpacity));
+		rpl::combine(
+			opacityRow->widthValue(),
+			opacityValue->widthValue()
+		) | rpl::on_next([=](int width, int) {
+			opacityTitle->moveToLeft(0, 0, width);
+			opacityValue->moveToRight(0, 0, width);
+		}, opacityRow->lifetime());
+		const auto opacitySlider = container->add(
+			object_ptr<Ui::MediaSlider>(
+				container,
+				st::localStorageLimitSlider),
+			st::localStorageLimitMargin);
+		opacitySlider->resize(st::localStorageLimitSlider.seekSize);
+		opacitySlider->setPseudoDiscrete(
+			CloverLayout::kMaxWindowOpacity - CloverLayout::kMinWindowOpacity + 1,
+			[](int index) { return CloverLayout::kMinWindowOpacity + index; },
+			currentOpacity,
+			[=](int percent) {
+				opacityValue->setText(u"%1%"_q.arg(percent));
+				CloverLayout::SetWindowOpacity(percent, false);
+			},
+			[=](int percent) {
+				opacityValue->setText(u"%1%"_q.arg(percent));
+				CloverLayout::SetWindowOpacity(percent, true);
+			});
+
 		Ui::AddSkip(container);
 		return SectionBuilder::WidgetToAdd{};
 	}, [] {
@@ -901,6 +943,8 @@ void BuildChatFormSection(SectionBuilder &builder) {
 				u"right"_q,
 				u"side"_q,
 				u"layout"_q,
+				u"opacity"_q,
+				u"transparent"_q,
 			},
 		};
 	});
