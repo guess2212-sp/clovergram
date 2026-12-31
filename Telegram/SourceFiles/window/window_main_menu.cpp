@@ -131,6 +131,20 @@ constexpr auto kPlayStatusLimit = 12;
 		HoursGram::Music::Tr("CloverGram Preferences", "Настройки CloverGram")));
 }
 
+[[nodiscard]] const style::ScrollArea &ThinMenuScrollStyle() {
+	static const auto style = [] {
+		auto s = st::defaultScrollArea;
+		s.width = style::ConvertScale(6);
+		s.deltax = style::ConvertScale(2);
+		s.deltat = style::ConvertScale(4);
+		s.deltab = style::ConvertScale(4);
+		s.round = style::ConvertScale(1);
+		s.hiding = 800;
+		return s;
+	}();
+	return style;
+}
+
 } // namespace
 
 class MainMenu::ToggleAccountsButton final : public Ui::AbstractButton {
@@ -344,7 +358,7 @@ MainMenu::MainMenu(
 	[=] { return controller->isGifPausedAtLeastFor(GifPauseReason::Layer); },
 	0,
 	Info::Profile::BadgeType::Extera | Info::Profile::BadgeType::ExteraSupporter | Info::Profile::BadgeType::ExteraCustom))
-, _scroll(this, st::defaultSolidScroll)
+, _scroll(this, ThinMenuScrollStyle())
 , _inner(_scroll->setOwnedWidget(
 	object_ptr<Ui::VerticalLayout>(_scroll.data())))
 , _topShadowSkip(_inner->add(
@@ -456,39 +470,73 @@ MainMenu::MainMenu(
 
 	initResetScaleButton();
 
-	if (CanCheckSpecialEvent() && CheckSpecialEvent()) {
-		const auto snowLifetime = lifetime().make_state<rpl::lifetime>();
+	{
+		const auto ambientLifetime = lifetime().make_state<rpl::lifetime>();
+		const auto currentCfg = lifetime().make_state<Ui::AmbientConfig>();
+		const auto currentNight = lifetime().make_state<bool>(false);
+		const auto currentShown = lifetime().make_state<bool>(false);
 		const auto rebuild = [=] {
-			const auto snowRaw = Ui::CreateChild<Ui::RpWidget>(this);
-			const auto snow = snowLifetime->make_state<Ui::Snowflakes>(
-				[=](const QRect &r) { snowRaw->update(r); });
-			snow->setBrush(QColor(230, 230, 230));
+			ambientLifetime->destroy();
+			if (!currentCfg->snow && !currentCfg->rain) {
+				return;
+			}
+			const auto layer = Ui::CreateChild<Ui::RpWidget>(this);
+			Ui::Snowflakes *snow = nullptr;
+			Ui::Raindrops *rain = nullptr;
+			if (currentCfg->snow) {
+				snow = ambientLifetime->make_state<Ui::Snowflakes>(
+					[=](const QRect &r) { layer->update(r); });
+				snow->setBrush(*currentNight
+					? QColor(230, 230, 230)
+					: QColor(120, 130, 145, 160));
+				snow->setPaused(!*currentShown);
+			}
+			if (currentCfg->rain) {
+				rain = ambientLifetime->make_state<Ui::Raindrops>(
+					[=](const QRect &r) { layer->update(r); });
+				rain->setColor(*currentNight
+					? QColor(210, 220, 235)
+					: QColor(90, 105, 125));
+				rain->setPaused(!*currentShown);
+			}
 			_showFinished.value(
 			) | rpl::on_next([=](bool shown) {
-				snow->setPaused(!shown);
-			}, snowRaw->lifetime());
-			snowRaw->paintRequest(
+				*currentShown = shown;
+				if (snow) {
+					snow->setPaused(!shown);
+				}
+				if (rain) {
+					rain->setPaused(!shown);
+				}
+			}, layer->lifetime());
+			layer->paintRequest(
 			) | rpl::on_next([=](const QRect &r) {
-				auto p = Painter(snowRaw);
+				auto p = Painter(layer);
 				p.fillRect(r, st::mainMenuBg);
 				drawName(p);
-				snow->paint(p, snowRaw->rect());
-			}, snowRaw->lifetime());
+				if (snow) {
+					snow->paint(p, layer->rect());
+				}
+				if (rain) {
+					rain->paint(p, layer->rect());
+				}
+			}, layer->lifetime());
 			widthValue(
 			) | rpl::on_next([=](int width) {
-				snowRaw->setGeometry(0, 0, width, st::mainMenuCoverHeight);
-			}, snowRaw->lifetime());
-			snowRaw->show();
-			snowRaw->lower();
-			snowRaw->setAttribute(Qt::WA_TransparentForMouseEvents);
-			snowLifetime->add([=] { base::unique_qptr{ snowRaw }; });
+				layer->setGeometry(0, 0, width, st::mainMenuCoverHeight);
+			}, layer->lifetime());
+			layer->show();
+			layer->lower();
+			layer->setAttribute(Qt::WA_TransparentForMouseEvents);
+			ambientLifetime->add([=] { base::unique_qptr{ layer }; });
 		};
-		Window::Theme::IsNightModeValue(
-		) | rpl::on_next([=](bool isNightMode) {
-			snowLifetime->destroy();
-			if (isNightMode) {
-				rebuild();
-			}
+		rpl::combine(
+			Ui::AmbientConfigValue(),
+			Window::Theme::IsNightModeValue()
+		) | rpl::on_next([=](Ui::AmbientConfig cfg, bool isNightMode) {
+			*currentCfg = cfg;
+			*currentNight = isNightMode;
+			rebuild();
 		}, lifetime());
 	}
 

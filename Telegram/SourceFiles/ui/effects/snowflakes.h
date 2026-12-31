@@ -9,6 +9,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "ui/effects/animations.h"
 
+#include <rpl/producer.h>
+
 namespace Ui {
 
 class Snowflakes final {
@@ -74,6 +76,46 @@ private:
 	QBrush _brush;
 
 	QRect _rectToUpdate;
+
+};
+
+struct AmbientConfig {
+	bool snow = true;
+	bool rain = false;
+
+	friend inline bool operator==(AmbientConfig, AmbientConfig) = default;
+};
+
+[[nodiscard]] AmbientConfig LoadAmbientConfig();
+void SaveAmbientConfig(AmbientConfig config);
+[[nodiscard]] rpl::producer<AmbientConfig> AmbientConfigValue();
+
+class Raindrops final {
+public:
+	explicit Raindrops(Fn<void(const QRect &r)> updateCallback);
+
+	void paint(QPainter &p, const QRectF &rect);
+	void setPaused(bool paused);
+	void setColor(QColor color);
+
+private:
+	struct Drop {
+		float64 x = 0.; // relative [0..1]
+		float64 y = 0.; // relative [-0.2..1.2]
+		float64 speed = 0.; // relative height per second
+		float64 length = 0.; // px
+		float64 alpha = 0.;
+	};
+
+	void ensureDrops();
+	void step(crl::time now);
+
+	Ui::Animations::Basic _animation;
+	std::vector<Drop> _drops;
+	crl::time _lastStep = 0;
+	QColor _color = QColor(210, 220, 235);
+	QRect _rectToUpdate;
+	bool _paused = false;
 
 };
 

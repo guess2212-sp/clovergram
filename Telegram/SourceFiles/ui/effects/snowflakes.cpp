@@ -8,9 +8,20 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/snowflakes.h"
 
 #include "base/random.h"
+#include "settings.h"
 #include "ui/effects/animation_value_f.h"
 #include "ui/painter.h"
 
+#include <algorithm>
+
+#include <rpl/event_stream.h>
+
+#include <QtCore/QDir>
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtCore/QSaveFile>
 #include <QtCore/QtMath>
 
 namespace Ui {
@@ -212,5 +223,173 @@ void Snowflakes::createParticle(crl::time now) {
 	_particles.push_back(particle);
 }
 
+namespace {
+
+struct AmbientState {
+	AmbientConfig config;
+	QString loadedDir;
+	bool loaded = false;
+	rpl::event_stream<AmbientConfig> changes;
+};
+
+[[nodiscard]] AmbientState &GetAmbientState() {
+	static AmbientState state;
+	return state;
+}
+
+[[nodiscard]] QString AmbientConfigPath() {
+	const auto working = cWorkingDir();
+	return working.isEmpty()
+		? QString()
+		: (working + u"tdata/clover_ambient.json"_q);
+}
+
+[[nodiscard]] float64 RandomUnit() {
+	uint32 v = 0;
+	base::RandomFill(&v, sizeof(v));
+	return float64(v) / float64(0xFFFFFFFFu);
+}
+
+} // namespace
+
+AmbientConfig LoadAmbientConfig() {
+	auto &state = GetAmbientState();
+	const auto dir = cWorkingDir();
+	if (state.loaded && state.loadedDir == dir) {
+		return state.config;
+	}
+	AmbientConfig cfg;
+	const auto path = AmbientConfigPath();
+	if (!path.isEmpty()) {
+		QFile f(path);
+		if (f.open(QIODevice::ReadOnly)) {
+			const auto doc = QJsonDocument::fromJson(f.readAll());
+			if (doc.isObject()) {
+				const auto obj = doc.object();
+				cfg.snow = obj.value(u"snow"_q).toBool(true);
+				cfg.rain = obj.value(u"rain"_q).toBool(false);
+			}
+		}
+	}
+	state.config = cfg;
+	state.loadedDir = dir;
+	state.loaded = true;
+	return cfg;
+}
+
+void SaveAmbientConfig(AmbientConfig config) {
+	auto &state = GetAmbientState();
+	state.config = config;
+	state.loadedDir = cWorkingDir();
+	state.loaded = true;
+
+	const auto path = AmbientConfigPath();
+	if (!path.isEmpty()) {
+		QDir().mkpath(QFileInfo(path).absolutePath());
+		QSaveFile f(path);
+		if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+			QJsonObject obj;
+			obj.insert(u"snow"_q, config.snow);
+			obj.insert(u"rain"_q, config.rain);
+			const auto bytes = QJsonDocument(obj).toJson(QJsonDocument::Compact);
+			if (f.write(bytes) == bytes.size()) {
+				f.commit();
+			}
+		}
+	}
+	state.changes.fire_copy(config);
+}
+
+rpl::producer<AmbientConfig> AmbientConfigValue() {
+	return rpl::single(
+		LoadAmbientConfig()
+	) | rpl::then(GetAmbientState().changes.events());
+}
+
+Raindrops::Raindrops(Fn<void(const QRect &r)> updateCallback)
+: _animation([=](crl::time now) {
+	step(now);
+	if (!_rectToUpdate.isEmpty()) {
+		updateCallback(_rectToUpdate);
+	}
+}) {
+	ensureDrops();
+	_animation.start();
+}
+
+void Raindrops::ensureDrops() {
+	if (!_drops.empty()) {
+		return;
+	}
+	constexpr auto kDropCount = 34;
+	_drops.reserve(kDropCount);
+	for (auto i = 0; i < kDropCount; ++i) {
+		_drops.push_back({
+			.x = RandomUnit(),
+			.y = RandomUnit() * 1.2 - 0.1,
+			.speed = 1.4 + RandomUnit() * 1.4,
+			.length = 10. + RandomUnit() * 12.,
+			.alpha = 0.18 + RandomUnit() * 0.28,
+		});
+	}
+}
+
+void Raindrops::step(crl::time now) {
+	if (_paused) {
+		_lastStep = now;
+		return;
+	}
+	if (!_lastStep) {
+		_lastStep = now;
+		return;
+	}
+	const auto dt = std::clamp(float64(now - _lastStep) / 1000., 0., 0.1);
+	_lastStep = now;
+	for (auto &d : _drops) {
+		d.y += d.speed * dt;
+		d.x -= d.speed * dt * 0.14;
+		if (d.y > 1.15 || d.x < -0.1) {
+			d.x = RandomUnit() * 1.15;
+			d.y = -0.12 - RandomUnit() * 0.15;
+			d.speed = 1.4 + RandomUnit() * 1.4;
+			d.length = 10. + RandomUnit() * 12.;
+			d.alpha = 0.18 + RandomUnit() * 0.28;
+		}
+	}
+}
+
+void Raindrops::paint(QPainter &p, const QRectF &rect) {
+	_rectToUpdate = rect.toRect();
+	if (rect.isEmpty()) {
+		return;
+	}
+	p.save();
+	PainterHighQualityEnabler hq(p);
+	const auto penW = std::max(1., style::ConvertScaleExact(1.));
+	for (const auto &d : _drops) {
+		auto c = _color;
+		c.setAlphaF(d.alpha);
+		p.setPen(QPen(c, penW, Qt::SolidLine, Qt::RoundCap));
+		const auto len = style::ConvertScaleExact(d.length);
+		const auto x = rect.x() + d.x * rect.width();
+		const auto y = rect.y() + d.y * rect.height();
+		p.drawLine(QPointF(x, y), QPointF(x - len * 0.16, y + len));
+	}
+	p.restore();
+}
+
+void Raindrops::setPaused(bool paused) {
+	_paused = paused;
+	if (paused) {
+		_animation.stop();
+	} else if (!_animation.animating()) {
+		_lastStep = 0;
+		_animation.start();
+	}
+}
+
+void Raindrops::setColor(QColor color) {
+	_color = color;
+}
 
 } // namespace Ui

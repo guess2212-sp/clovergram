@@ -77,6 +77,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/basic_click_handlers.h"
+#include "ui/effects/snowflakes.h"
 #include "ui/new_badges.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
@@ -444,6 +445,54 @@ void Cover::refreshQrButtonGeometry(int newWidth) {
 			: (UsesRussianLabels() ? u"Выкл"_q : u"Off"_q));
 }
 
+[[nodiscard]] rpl::producer<QString> AmbientStatusLabel() {
+	return Ui::AmbientConfigValue(
+	) | rpl::map([](Ui::AmbientConfig cfg) {
+		if (cfg.snow && cfg.rain) {
+			return UsesRussianLabels() ? u"Снег + дождь"_q : u"Snow + Rain"_q;
+		} else if (cfg.snow) {
+			return UsesRussianLabels() ? u"Снег"_q : u"Snow"_q;
+		} else if (cfg.rain) {
+			return UsesRussianLabels() ? u"Дождь"_q : u"Rain"_q;
+		}
+		return UsesRussianLabels() ? u"Выкл"_q : u"Off"_q;
+	});
+}
+
+void ShowAmbientBox(not_null<Window::SessionController*> controller) {
+	controller->uiShow()->show(Box([](not_null<Ui::GenericBox*> box) {
+		box->setTitle(HoursGramLabel(u"Ambient"_q, u"Атмосфера"_q));
+		const auto content = box->verticalLayout();
+
+		const auto snowToggle = AddButtonWithIcon(
+			content,
+			HoursGramLabel(u"Snow"_q, u"Снег"_q),
+			st::settingsButtonNoIcon
+		)->toggleOn(rpl::single(Ui::LoadAmbientConfig().snow));
+		snowToggle->toggledChanges(
+		) | rpl::on_next([](bool enabled) {
+			auto cfg = Ui::LoadAmbientConfig();
+			cfg.snow = enabled;
+			Ui::SaveAmbientConfig(cfg);
+		}, snowToggle->lifetime());
+
+		const auto rainToggle = AddButtonWithIcon(
+			content,
+			HoursGramLabel(u"Rain"_q, u"Дождь"_q),
+			st::settingsButtonNoIcon
+		)->toggleOn(rpl::single(Ui::LoadAmbientConfig().rain));
+		rainToggle->toggledChanges(
+		) | rpl::on_next([](bool enabled) {
+			auto cfg = Ui::LoadAmbientConfig();
+			cfg.rain = enabled;
+			Ui::SaveAmbientConfig(cfg);
+		}, rainToggle->lifetime());
+
+		Ui::AddSkip(content);
+		box->addButton(tr::lng_close(), [=] { box->closeBox(); });
+	}));
+}
+
 void ShowStreamerModeBox(not_null<Window::SessionController*> controller) {
 	controller->uiShow()->show(Box([](not_null<Ui::GenericBox*> box) {
 		box->setTitle(HoursGramLabel(u"Streamer mode"_q, u"Режим стримера"_q));
@@ -548,6 +597,18 @@ void BuildGraphiteSectionButtons(SectionBuilder &builder) {
 			}
 		},
 		.keywords = { u"streamer"_q, u"capture"_q, u"obs"_q, u"privacy"_q },
+	});
+	builder.addButton({
+		.id = u"clovergram/ambient"_q,
+		.title = HoursGramLabel(u"Ambient"_q, u"Атмосфера"_q),
+		.icon = HoursGramIcon(st::hoursgramIconAppearance),
+		.label = AmbientStatusLabel(),
+		.onClick = [=] {
+			if (controller) {
+				ShowAmbientBox(controller);
+			}
+		},
+		.keywords = { u"ambient"_q, u"snow"_q, u"rain"_q, u"weather"_q },
 	});
 	builder.addButton({
 		.id = u"clovergram/tdata_vault"_q,
@@ -720,6 +781,18 @@ void BuildSectionButtons(SectionBuilder &builder) {
 			}
 		},
 		.keywords = { u"streamer"_q, u"capture"_q, u"obs"_q, u"privacy"_q },
+	});
+	builder.addButton({
+		.id = u"clovergram/ambient"_q,
+		.title = HoursGramLabel(u"Ambient"_q, u"Атмосфера"_q),
+		.icon = { &st::menuIconPalette },
+		.label = AmbientStatusLabel(),
+		.onClick = [=] {
+			if (controller) {
+				ShowAmbientBox(controller);
+			}
+		},
+		.keywords = { u"ambient"_q, u"snow"_q, u"rain"_q, u"weather"_q },
 	});
 	builder.addButton({
 		.id = u"clovergram/tdata_vault"_q,
